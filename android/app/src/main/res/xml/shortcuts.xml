@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What a long press on the app's icon offers. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="add"
+        android:icon="@drawable/ic_shortcut_add"
+        android:shortcutShortLabel="@string/shortcut_add">
+        <intent
+            android:action="rykode.subie.ADD"
+            android:targetPackage="rykode.subie"
+            android:targetClass="rykode.subie.ShortcutActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="month"
+        android:icon="@drawable/ic_shortcut_month"
+        android:shortcutShortLabel="@string/shortcut_month">
+        <intent
+            android:action="rykode.subie.MONTH"
+            android:targetPackage="rykode.subie"
+            android:targetClass="rykode.subie.ShortcutActivity" />
+    </shortcut>
+</shortcuts>

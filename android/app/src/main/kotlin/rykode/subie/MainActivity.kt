@@ -1,0 +1,359 @@
+package rykode.subie
+
+import android.app.Activity
+import android.app.KeyguardManager
+import android.content.Intent
+import android.hardware.biometrics.BiometricManager
+import android.hardware.biometrics.BiometricPrompt
+import android.os.Build
+import android.os.Bundle
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
+import android.os.CancellationSignal
+import android.provider.DocumentsContract
+import android.view.WindowManager
+import android.net.Uri
+import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.util.concurrent.Executors
+
+// Saves and opens backup files through the system's file picker, and opens
+// web links in the browser. Also checks the fingerprint for the app lock.
+class MainActivity : FlutterActivity() {
+    private var waiting: MethodChannel.Result? = null
+    private var unlocking: MethodChannel.Result? = null
+    private var shortcut: String? = null
+    private var guard: OnBackInvokedCallback? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        // Not again when Android rebuilds the screen or brings it back.
+        if (savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) note(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        note(intent)
+    }
+
+    private fun note(from: Intent) {
+        shortcut = when (from.action) {
+            "rykode.subie.ADD" -> "add"
+            "rykode.subie.MONTH" -> "month"
+            else -> shortcut
+        }
+    }
+
+    // While locked, back only leaves the app: this outranks Flutter's own, so
+    // no screen behind the lock can move.
+    private fun guardBack(on: Boolean) {
+        if (Build.VERSION.SDK_INT < 33) return
+        guard?.let { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it) }
+        guard = if (!on) null else OnBackInvokedCallback { moveTaskToBack(true) }.also {
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_OVERLAY, it)
+        }
+    }
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "subie/files").setMethodCallHandler { call, result ->
+            if (call.method == "unlock") return@setMethodCallHandler unlock(result)
+            if (call.method == "fresh") {
+                // Kept where Android's own backup never looks.
+                val here = File(noBackupFilesDir, "here")
+                val first = !here.exists()
+                if (first) here.createNewFile()
+                return@setMethodCallHandler result.success(first)
+            }
+            if (call.method == "shortcut") {
+                result.success(shortcut)
+                shortcut = null
+                return@setMethodCallHandler
+            }
+            if (call.method == "guard") {
+                guardBack(call.argument<Boolean>("on") == true)
+                return@setMethodCallHandler result.success(null)
+            }
+            if (call.method == "hide") {
+                val on = call.argument<Boolean>("on") == true
+                if (Build.VERSION.SDK_INT >= 33) {
+                    setRecentsScreenshotEnabled(!on)
+                } else if (on) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                }
+                return@setMethodCallHandler result.success(null)
+            }
+            if (call.method == "link") {
+                val uri = Uri.parse(call.argument<String>("url") ?: "")
+                if (uri.scheme != "http" && uri.scheme != "https") {
+                    return@setMethodCallHandler result.error("link", "That isn't a web link.", null)
+                }
+                return@setMethodCallHandler try {
+                    startActivity(Intent(Intent.ACTION_VIEW, uri))
+                    result.success(true)
+                } catch (e: Exception) {
+                    result.error("link", "No browser found.", null)
+                }
+            }
+            if (call.method == "keep") return@setMethodCallHandler keep(call.argument("folder")!!, call.argument("name")!!, call.argument("text")!!, call.argument<Boolean>("fresh") == true, result)
+            if (call.method == "forget") {
+                try {
+                    contentResolver.releasePersistableUriPermission(Uri.parse(call.argument<String>("folder")), KEEPING)
+                } catch (e: Exception) {
+                    // Already gone.
+                }
+                return@setMethodCallHandler result.success(null)
+            }
+            if (waiting != null) return@setMethodCallHandler result.error("busy", "A file is already being picked.", null)
+            if (call.method == "folder") {
+                waiting = result
+                try {
+                    startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), FOLDER)
+                } catch (e: Exception) {
+                    waiting = null
+                    result.error("picker", "No file app found.", null)
+                }
+                return@setMethodCallHandler
+            }
+            val intent = when (call.method) {
+                "save" -> Intent(Intent.ACTION_CREATE_DOCUMENT)
+                    .setType(call.argument<String>("type") ?: "application/json")
+                    .putExtra(Intent.EXTRA_TITLE, call.argument<String>("name"))
+                // Any type: file apps don't always label JSON as JSON.
+                "open" -> Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*")
+                else -> return@setMethodCallHandler result.notImplemented()
+            }.addCategory(Intent.CATEGORY_OPENABLE)
+            // On disk, not in memory: Android may close the app while the
+            // picker is up, after it has already made the empty file.
+            if (call.method == "save") pending().writeText(call.argument<String>("text") ?: "")
+            waiting = result
+            try {
+                startActivityForResult(intent, if (call.method == "save") SAVE else OPEN)
+            } catch (e: Exception) {
+                waiting = null
+                result.error("picker", "No file app found.", null)
+            }
+        }
+    }
+
+    // Answers "ok", "no", or "none" when the phone has no screen lock.
+    private fun pending() = File(cacheDir, "pending-save")
+
+    private fun unlock(result: MethodChannel.Result) {
+        val guard = getSystemService(KeyguardManager::class.java)
+        if (!guard.isDeviceSecure) return result.success("none")
+        if (unlocking != null) return result.success("no")
+        unlocking = result
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                val prompt = BiometricPrompt.Builder(this).setTitle("Unlock Subie")
+                if (Build.VERSION.SDK_INT >= 30) {
+                    prompt.setAllowedAuthenticators(
+                        BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL,
+                    )
+                } else {
+                    @Suppress("DEPRECATION")
+                    prompt.setDeviceCredentialAllowed(true)
+                }
+                prompt.build().authenticate(
+                    CancellationSignal(),
+                    mainExecutor,
+                    object : BiometricPrompt.AuthenticationCallback() {
+                        override fun onAuthenticationSucceeded(done: BiometricPrompt.AuthenticationResult) = unlocked(true)
+
+                        // A wrong finger is not the end; an error is.
+                        override fun onAuthenticationError(code: Int, message: CharSequence) = unlocked(false)
+                    },
+                )
+            } else {
+                // Older phones: the lock screen's own check.
+                @Suppress("DEPRECATION")
+                startActivityForResult(guard.createConfirmDeviceCredentialIntent("Unlock Subie", null), UNLOCK)
+            }
+        } catch (e: Exception) {
+            unlocked(false)
+        }
+    }
+
+    private fun unlocked(yes: Boolean) {
+        unlocking?.success(if (yes) "ok" else "no")
+        unlocking = null
+    }
+
+    // One writer at a time, off the main thread.
+    private val writer = Executors.newSingleThreadExecutor()
+
+    // Writes [name] in the chosen folder and keeps the seven newest automatic
+    // backups. Nothing good is emptied before its replacement is written.
+    private fun keep(folder: String, name: String, text: String, fresh: Boolean, result: MethodChannel.Result) {
+        writer.execute {
+            try {
+                val tree = Uri.parse(folder)
+                val root = DocumentsContract.getTreeDocumentId(tree)
+                val parent = DocumentsContract.buildDocumentUriUsingTree(tree, root)
+                val ours = mutableMapOf<String, Uri>()
+                // Names of copies already set aside, and spares a stopped write left.
+                val kept = mutableListOf<Uri>()
+                val left = mutableListOf<Uri>()
+                val columns = arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                contentResolver.query(DocumentsContract.buildChildDocumentsUriUsingTree(tree, root), columns, null, null, null)!!.use {
+                    while (it.moveToNext()) {
+                        val found = it.getString(1) ?: continue
+                        val uri = DocumentsContract.buildDocumentUriUsingTree(tree, it.getString(0))
+                        if (AUTO.matches(found)) ours[found] = uri
+                        if (found.startsWith("subie-kept-")) kept.add(uri)
+                        if (found.startsWith("subie-writing")) left.add(uri)
+                    }
+                }
+                // A folder just chosen may hold another install's backups: the
+                // newest is copied where it is never written over or pruned.
+                if (fresh) {
+                    ours.keys.maxOrNull()?.let { newest ->
+                        val old = read(ours[newest]!!)
+                        // Once: a first write that failed is tried again, and
+                        // only a whole copy counts.
+                        if (kept.none { read(it).contentEquals(old) }) {
+                            val copy = create(parent, newest.replace("subie-auto-", "subie-kept-"))
+                            try {
+                                write(copy, old)
+                            } catch (e: Exception) {
+                                try {
+                                    DocumentsContract.deleteDocument(contentResolver, copy)
+                                } catch (ignored: Exception) {
+                                }
+                                throw e
+                            }
+                        }
+                    }
+                }
+                val bytes = text.toByteArray()
+                val old = ours[name]
+                if (old == null) {
+                    ours[name] = create(parent, name).also { write(it, bytes) }
+                } else {
+                    val spare = create(parent, "subie-writing.json").also { write(it, bytes) }
+                    val renamed = try {
+                        DocumentsContract.deleteDocument(contentResolver, old)
+                        DocumentsContract.renameDocument(contentResolver, spare, name)
+                    } catch (e: Exception) {
+                        null
+                    }
+                    // A provider that can't rename: write in place instead.
+                    if (renamed == null) {
+                        ours[name] = try {
+                            old.also { write(it, bytes) }
+                        } catch (e: Exception) {
+                            create(parent, name).also { write(it, bytes) }
+                        }
+                        // The backup is written; a spare that stays is no failure.
+                        try {
+                            DocumentsContract.deleteDocument(contentResolver, spare)
+                        } catch (e: Exception) {
+                        }
+                    }
+                }
+                // Saved, so what an earlier write left behind can go.
+                for (spare in left) {
+                    try {
+                        DocumentsContract.deleteDocument(contentResolver, spare)
+                    } catch (e: Exception) {
+                    }
+                }
+                // Tidying up must not turn a saved backup into a failure. Ones
+                // dated ahead (a clock that was wrong) don't count.
+                for (stale in ours.keys.filter { it < name }.sorted().dropLast(6)) {
+                    try {
+                        DocumentsContract.deleteDocument(contentResolver, ours[stale]!!)
+                    } catch (e: Exception) {
+                    }
+                }
+                runOnUiThread { result.success(null) }
+            } catch (e: Exception) {
+                runOnUiThread { result.error("file", e.message, null) }
+            }
+        }
+    }
+
+    private fun read(file: Uri): ByteArray =
+        contentResolver.openInputStream(file)!!.use { it.readBytes() }
+
+    private fun create(parent: Uri, name: String): Uri =
+        DocumentsContract.createDocument(contentResolver, parent, "application/json", name)!!
+
+    private fun write(file: Uri, bytes: ByteArray) =
+        contentResolver.openOutputStream(file, "wt")!!.use { it.write(bytes) }
+
+    private fun folderChosen(resultCode: Int, data: Intent?) {
+        val result = waiting ?: return
+        waiting = null
+        val tree = data?.data
+        if (resultCode != Activity.RESULT_OK || tree == null) return result.success(null)
+        try {
+            contentResolver.takePersistableUriPermission(tree, KEEPING)
+            val self = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+            val name = contentResolver.query(self, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)
+                ?.use { if (it.moveToFirst()) it.getString(0) else null }
+            result.success(mapOf("uri" to tree.toString(), "name" to (name ?: "your folder")))
+        } catch (e: Exception) {
+            result.error("folder", "Couldn't use that folder.", null)
+        }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == FOLDER) return folderChosen(resultCode, data)
+        if (requestCode == UNLOCK) return unlocked(resultCode == Activity.RESULT_OK)
+        if (requestCode != SAVE && requestCode != OPEN) return super.onActivityResult(requestCode, resultCode, data)
+        // Null if the app was closed and started again meanwhile.
+        val result = waiting
+        waiting = null
+        val uri: Uri? = data?.data
+        if (resultCode != Activity.RESULT_OK || uri == null) {
+            if (requestCode == SAVE) pending().delete()
+            result?.success(if (requestCode == SAVE) false else null)
+            return
+        }
+        // A save is finished even with no one left to tell.
+        if (result == null && requestCode != SAVE) return
+        // Off the main thread: the file may sit in a cloud drive.
+        Thread {
+            try {
+                val value: Any = if (requestCode == SAVE) {
+                    val out = pending().readBytes()
+                    contentResolver.openOutputStream(uri, "wt")!!.use { it.write(out) }
+                    pending().delete()
+                    true
+                } else {
+                    contentResolver.openInputStream(uri)!!.use { input ->
+                        val all = ByteArrayOutputStream()
+                        val part = ByteArray(8192)
+                        while (true) {
+                            val n = input.read(part)
+                            if (n < 0) break
+                            all.write(part, 0, n)
+                            require(all.size() <= LIMIT) { "That file is too large." }
+                        }
+                        all.toString("UTF-8")
+                    }
+                }
+                runOnUiThread { result?.success(value) }
+            } catch (e: Exception) {
+                runOnUiThread { result?.error("file", e.message, null) }
+            }
+        }.start()
+    }
+
+    private companion object {
+        const val SAVE = 71
+        const val OPEN = 72
+        const val UNLOCK = 73
+        const val FOLDER = 74
+        const val KEEPING = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        val AUTO = Regex("subie-auto-\\d{4}-\\d{2}-\\d{2}\\.json")
+        const val LIMIT = 20 * 1024 * 1024
+    }
+}

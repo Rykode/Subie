@@ -1,0 +1,639 @@
+/// Every subscription, kept on the phone as one JSON value.
+library;
+
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'backup.dart';
+import 'plan.dart';
+import 'subscription.dart';
+
+/// The two ways of sorting subscriptions that are yours to name.
+enum Group {
+  list(['Personal', 'Work']),
+  category(['Entertainment', 'Work', 'Health', 'Utilities', 'Storage']);
+
+  const Group(this.atFirst);
+  final List<String> atFirst;
+  String get key => '${name}Names';
+  String of(Subscription s) => this == Group.list ? s.list : s.category;
+}
+
+const maxGroupName = 24;
+const maxBudget = 100000000;
+
+class Store extends ChangeNotifier {
+  Store(this._prefs, {DateTime Function()? clock})
+    : _clock = clock ?? DateTime.now {
+    addListener(() => unawaited(autoBackup()));
+    final saved = _prefs.getString(_key);
+    if (saved == null) return;
+    try {
+      for (final j in jsonDecode(saved) as List) {
+        try {
+          _items.add(Subscription.fromJson((j as Map).cast<String, Object?>()));
+        } catch (e) {
+          unreadable++;
+          debugPrint('Could not read a saved subscription: $e');
+        }
+      }
+    } catch (e) {
+      unreadable = 1;
+      debugPrint('Could not read saved subscriptions: $e');
+    }
+    // Keep what can't be read aside, so the next save doesn't destroy it.
+    if (unreadable > 0) _prefs.setString('$_key.unreadable', saved);
+  }
+
+  static const _key = 'subscriptions';
+  final SharedPreferences _prefs;
+  final DateTime Function() _clock;
+  final _items = <Subscription>[];
+
+  /// Runs after every change, for reminders.
+  Future<void> Function(List<Subscription>)? onChanged;
+
+  /// Fetches today's rates.
+  Future<Rates> Function()? onRates;
+
+  /// The subscription whose reminder was tapped, until the home screen shows it.
+  final opening = ValueNotifier<String?>(null);
+
+  /// A reminder's payload starts with its subscription. A test one has none.
+  void openFrom(String? payload) {
+    final id = payload?.split('|').first ?? '';
+    if (id.isNotEmpty) opening.value = id;
+  }
+
+  /// The tap that started the app. Android can hand the same one over again
+  /// when it brings the app back, so each counts once.
+  Future<void> openFromLaunch(String? payload) async {
+    if (payload == null || payload == _prefs.getString('launchedFrom')) return;
+    await _prefs.setString('launchedFrom', payload);
+    openFrom(payload);
+  }
+
+  /// An icon shortcut, until the home screen acts on it.
+  final shortcut = ValueNotifier<String?>(null);
+
+  /// Shows a test notification; returns what stopped it, or null.
+  Future<String?> Function()? onTest;
+
+  /// Whether the phone is keeping notifications back.
+  Future<bool> Function()? onBlocked;
+
+  /// Asks to be allowed to notify; returns what stopped it, or null.
+  Future<String?> Function()? onAllow;
+
+  /// The first run: nothing saved and the intro not seen.
+  bool get needsIntro => !(_prefs.getBool('introSeen') ?? false) && _items.isEmpty;
+  Future<void> finishIntro() => _prefs.setBool('introSeen', true);
+
+  List<int> get defaultReminders => _prefs.getStringList('defaultReminders')?.map(int.parse).toList() ?? const [1];
+  Future<void> setDefaultReminders(List<int> v) async {
+    await _prefs.setStringList('defaultReminders', [for (final d in v) '$d']);
+    notifyListeners();
+  }
+
+  String get defaultPay => _prefs.getString('defaultPay') ?? payments.first;
+  Future<void> setDefaultPay(String v) async {
+    await _prefs.setString('defaultPay', v);
+    notifyListeners();
+  }
+
+  /// Whether names are looked up online for their logo.
+  bool get findLogos => _prefs.getBool('findLogos') ?? true;
+  Future<void> setFindLogos(bool v) async {
+    await _prefs.setBool('findLogos', v);
+    notifyListeners();
+  }
+
+  /// Kept on this phone only: a backup must not lock another one.
+  bool get lockOn => _prefs.getBool('lockOn') ?? false;
+  Future<void> setLock(bool v) async {
+    await _prefs.setBool('lockOn', v);
+    notifyListeners();
+    // Reminders say less while it is on.
+    await _remind();
+  }
+
+  /// Android's own backup brings settings to another phone that belong to the
+  /// one they were made on. [fresh] is whether this install is new there.
+  Future<void> arrived({required bool fresh}) async {
+    if (fresh && (_prefs.getBool('installed') ?? false)) {
+      for (final key in const ['lockOn', 'autoFolder', 'autoFolderName', 'autoAt', 'autoFailed', 'launchedFrom']) {
+        await _prefs.remove(key);
+      }
+    }
+    await _prefs.setBool('installed', true);
+  }
+
+  /// The most to spend in a month, in rupees; 0 is no budget.
+  int get budget => _prefs.getInt('budget') ?? 0;
+  Future<void> setBudget(int v) async {
+    await _prefs.setInt('budget', v.clamp(0, maxBudget));
+    notifyListeners();
+  }
+
+  /// What the bank usually adds to a foreign price, in percent.
+  double get bankTax => _prefs.getDouble('bankTax') ?? 0;
+  Future<void> setBankTax(double v) async {
+    await _prefs.setDouble('bankTax', v.clamp(0, maxTax).toDouble());
+    notifyListeners();
+  }
+
+  /// Whether to ask now and then if something is still used.
+  bool get askUse => _prefs.getBool('askUse') ?? true;
+  Future<void> setAskUse(bool v) async {
+    await _prefs.setBool('askUse', v);
+    notifyListeners();
+  }
+
+  /// The next one to ask about: the dearest of those due.
+  Subscription? get toAsk {
+    if (!askUse) return null;
+    final due = [for (final s in shown) if (s.askDue(today)) s];
+    if (due.isEmpty) return null;
+    return due.reduce((a, b) => sumInPkr({b.currency: b.yearly}, rates) > sumInPkr({a.currency: a.yearly}, rates) ? b : a);
+  }
+
+  /// What the charges on [date] come to, added up and then rounded.
+  int dayTotal(DateTime date) => sumInPkr(_together([for (final s in shown) s.totalsBetween(date, date)]), rates);
+
+  /// Records that couldn't be read when the app started; they are set aside.
+  var unreadable = 0;
+
+  /// Everything charging in a month against the budget, whatever list is shown.
+  int monthSpend(DateTime month) {
+    final from = DateTime(month.year, month.month);
+    final to = DateTime(month.year, month.month + 1, 0);
+    return sumInPkr(_together([for (final s in _items) s.totalsBetween(from, to)]), rates);
+  }
+
+  /// Still to be charged in the next [days] days, today included.
+  int dueSoon([int days = 7]) => _left(today, DateTime(today.year, today.month, today.day + days - 1));
+
+  /// Charged from [from] to [to] and not marked paid.
+  int _left(DateTime from, DateTime to) => sumInPkr(_together(shown.map((s) {
+    final paid = s.paidTo;
+    final after = paid == null || paid.isBefore(from) ? from : DateTime(paid.year, paid.month, paid.day + 1);
+    return s.totalsBetween(after, to);
+  })), rates);
+
+  bool get remindersOn => _prefs.getBool('remindersOn') ?? true;
+
+  /// When reminders arrive, in minutes from midnight.
+  int get remindAt => _prefs.getInt('remindAt') ?? 9 * 60;
+
+  Future<void> setReminders({bool? on, int? at}) async {
+    if (on != null) await _prefs.setBool('remindersOn', on);
+    if (at != null) await _prefs.setInt('remindAt', at);
+    notifyListeners();
+    await _remind();
+  }
+
+  Future<void> _remind() async {
+    try {
+      await onChanged?.call(items);
+    } catch (e) {
+      debugPrint('Could not set reminders: $e');
+    }
+  }
+
+  /// The list being looked at; null is all of them.
+  String? get list => _list;
+  set list(String? v) {
+    _list = v;
+    notifyListeners();
+  }
+
+  String? _list;
+  Iterable<Subscription> get shown =>
+      _items.where((s) => _list == null || s.list == _list);
+
+  DateTime get now => _clock();
+  DateTime get today => Subscription.day(now);
+  List<Subscription> get items => List.unmodifiable(_items);
+
+  Future<void> save(Subscription s) {
+    final i = _items.indexWhere((e) => e.id == s.id);
+    i < 0 ? _items.add(s) : _items[i] = s;
+    return _write();
+  }
+
+  Future<void> remove(String id) {
+    _items.removeWhere((e) => e.id == id);
+    return _write();
+  }
+
+  final _renames = <(Group, String, String)>[];
+
+  /// Taken at a delete, so [putBack] knows what has been renamed since.
+  int get renameMark => _renames.length;
+
+  /// Where one sits, for putting it back after a delete.
+  int indexOf(String id) => _items.indexWhere((e) => e.id == id);
+
+  Future<void> putBack(Subscription s, int index, {int? since}) => putBackAll([(s, index)], since: since);
+
+  /// Several at once, written once.
+  Future<void> putBackAll(List<(Subscription, int)> gone, {int? since}) {
+    var any = false;
+    for (final (s, index) in [...gone]..sort((a, b) => a.$2.compareTo(b.$2))) {
+      any = _insert(s, index, since) || any;
+    }
+    return any ? _write() : Future.value();
+  }
+
+  Future<void> saveAll(Iterable<Subscription> changed) {
+    for (final s in changed) {
+      final i = indexOf(s.id);
+      if (i >= 0) _items[i] = s;
+    }
+    return _write();
+  }
+
+  Future<void> removeAll(Set<String> ids) {
+    _items.removeWhere((e) => ids.contains(e.id));
+    return _write();
+  }
+
+  bool _insert(Subscription s, int index, int? since) {
+    if (indexOf(s.id) >= 0) return false;
+    // A list or category renamed or deleted since then stays that way.
+    for (final (g, from, to) in _renames.skip(since ?? _renames.length)) {
+      if (g.of(s) == from) s = Subscription.fromJson({...s.toJson(), g.name: to});
+    }
+    _items.insert(index.clamp(0, _items.length), s);
+    return true;
+  }
+
+  Rates _read(String key) {
+    try {
+      return {
+        for (final e in (jsonDecode(_prefs.getString(key) ?? '{}') as Map).entries)
+          if (e.value case final num v when v > 0 && v <= maxRate && currencies.containsKey(e.key)) e.key as String: v.toDouble(),
+      };
+    } catch (_) {
+      return {};
+    }
+  }
+
+  /// Typed by hand; these win over the online ones.
+  Rates get ownRates => _read('ownRates');
+  Rates get rates => {..._read('rates'), ...ownRates};
+  DateTime? get ratesAt => DateTime.tryParse(_prefs.getString('ratesAt') ?? '');
+
+  Future<void> setOwnRate(String code, double? rate) async {
+    final next = ownRates;
+    rate == null ? next.remove(code) : next[code] = rate;
+    await _prefs.setString('ownRates', jsonEncode(next));
+    notifyListeners();
+    await _remind();
+  }
+
+  Future<String?>? _fetching;
+
+  /// Returns what stopped it, or null. With [ifStale], only when some price
+  /// needs a rate and the last ones are half a day old or missing.
+  Future<String?> refreshRates({bool ifStale = false}) async {
+    final fetch = onRates;
+    if (fetch == null) return null;
+    if (ifStale) {
+      final needed = {for (final s in _items) ...s.currenciesUsed}..remove('PKR');
+      final old = ratesAt == null || now.difference(ratesAt!) > const Duration(hours: 12);
+      if (needed.isEmpty || (!old && needed.every(rates.containsKey))) return null;
+    }
+    return _fetching ??= () async {
+      try {
+        final got = await fetch();
+        if (got.isEmpty) return "Couldn't read the rates.";
+        await _prefs.setString('rates', jsonEncode(got));
+        await _prefs.setString('ratesAt', now.toIso8601String());
+        notifyListeners();
+        await _remind();
+        return null;
+      } catch (e) {
+        debugPrint('Could not get rates: $e');
+        return "Couldn't get rates. Check your connection.";
+      } finally {
+        _fetching = null;
+      }
+    }();
+  }
+
+  /// [v] of [s]'s currency in rupees; nothing when there is no rate yet.
+  int pkr(Subscription s, num v) => inPkr(v, s.currency, rates) ?? 0;
+
+  /// What [s] charges from [from] to [to], in rupees.
+  int pkrBetween(Subscription s, DateTime from, DateTime to) => sumInPkr(s.totalsBetween(from, to), rates);
+
+  /// Some price shown can't be counted in the totals yet.
+  bool get missingRate {
+    final known = rates;
+    return shown.any((s) => s.currenciesUsed.any((c) => c != 'PKR' && !known.containsKey(c)));
+  }
+
+  /// The saved names, and any a subscription has that isn't among them, as
+  /// one added from a backup might.
+  List<String> groups(Group g) =>
+      {...?_prefs.getStringList(g.key), if (_prefs.getStringList(g.key) == null) ...g.atFirst, for (final s in _items) g.of(s)}.toList();
+
+  int countIn(Group g, String name) => _items.where((s) => g.of(s) == name).length;
+
+  Future<void> addGroup(Group g, String name) async {
+    await _prefs.setStringList(g.key, [...groups(g), name]);
+    notifyListeners();
+  }
+
+  Future<void> renameGroup(Group g, String from, String to) => _replaceGroup(g, from, to, [for (final n in groups(g)) n == from ? to : n]);
+
+  /// What was in it moves to the first of the rest. The last one stays.
+  Future<void> removeGroup(Group g, String name) async {
+    final rest = [for (final n in groups(g)) if (n != name) n];
+    if (rest.isNotEmpty) await _replaceGroup(g, name, rest.first, rest);
+  }
+
+  Future<void> _replaceGroup(Group g, String from, String to, List<String> names) async {
+    _renames.add((g, from, to));
+    await _prefs.setStringList(g.key, names);
+    for (var i = 0; i < _items.length; i++) {
+      if (g.of(_items[i]) == from) _items[i] = Subscription.fromJson({..._items[i].toJson(), g.name: to});
+    }
+    if (g == Group.list && _list == from) _list = to;
+    await _write();
+  }
+
+  /// Reminders asked for again that haven't had their day yet.
+  List<Snooze> get snoozes => [
+    for (final line in _prefs.getStringList('snoozes') ?? const <String>[])
+      if (line.split('|') case [final id, final charge, final at])
+        if ((DateTime.tryParse(charge), DateTime.tryParse(at)) case (final DateTime c, final DateTime a)) (id: id, charge: c, at: a),
+    ..._queuedSnoozes,
+  ];
+  final _queuedSnoozes = <Snooze>[];
+
+  /// Takes in what reminder buttons left, without saving. Returns the lines
+  /// for snoozes.
+  List<String> applyActions() {
+    final later = <String>[];
+    for (final line in _prefs.getStringList('actions') ?? const <String>[]) {
+      final parts = line.split('|');
+      if (parts.length < 3) continue;
+      final charge = DateTime.tryParse(parts[2]);
+      final i = indexOf(parts[1]);
+      if (charge == null || i < 0) continue;
+      if (parts[0] == 'paid') {
+        _items[i] = _items[i].pay(charge);
+      } else if (parts[0] == 'later' && parts.length == 4) {
+        final at = DateTime.tryParse(parts[3]);
+        if (at == null) continue;
+        later.add('${parts[1]}|${parts[2]}|${parts[3]}');
+        _queuedSnoozes.add((id: parts[1], charge: charge, at: at));
+      }
+    }
+    return later;
+  }
+
+  /// The same, saved. Run when the app opens or comes back.
+  Future<void> takeActions() async {
+    await _prefs.reload();
+    if ((_prefs.getStringList('actions') ?? const []).isEmpty) return;
+    final taken = _prefs.getStringList('actions')!;
+    final later = applyActions();
+    _queuedSnoozes.clear();
+    final old = now.subtract(const Duration(days: 2));
+    await _prefs.setStringList('snoozes', {
+      for (final line in [...?_prefs.getStringList('snoozes'), ...later])
+        if (DateTime.tryParse(line.split('|').last)?.isAfter(old) ?? false) line,
+    }.toList());
+    // A button pressed while this ran stays for next time.
+    await _prefs.reload();
+    final left = [...?_prefs.getStringList('actions')];
+    for (final line in taken) {
+      left.remove(line);
+    }
+    left.isEmpty ? await _prefs.remove('actions') : await _prefs.setStringList('actions', left);
+    await _write();
+  }
+
+  Future<void> markPaid(String id, DateTime charge) async {
+    final i = indexOf(id);
+    if (i < 0) return;
+    _items[i] = _items[i].pay(charge);
+    await _write();
+  }
+
+  Future<void> markUnpaid(String id, DateTime charge) async {
+    final i = indexOf(id);
+    if (i < 0) return;
+    _items[i] = _items[i].unpay(charge);
+    await _write();
+  }
+
+  // Automatic backup. Kept on this phone only, never in a backup.
+  String? get autoFolder => _prefs.getString('autoFolder');
+  String get autoFolderName => _prefs.getString('autoFolderName') ?? 'your folder';
+  DateTime? get autoBackedUp => DateTime.tryParse(_prefs.getString('autoAt') ?? '');
+  bool get autoFailed => _prefs.getBool('autoFailed') ?? false;
+
+  Future<void> setAutoFolder(String? uri, [String name = '']) async {
+    final old = autoFolder;
+    if (uri == null) {
+      await _prefs.remove('autoFolder');
+    } else {
+      await _prefs.setString('autoFolder', uri);
+      await _prefs.setString('autoFolderName', name);
+    }
+    await _prefs.remove('autoAt');
+    await _prefs.remove('autoFailed');
+    _tried = null;
+    if (old != null && old != uri) {
+      try {
+        await forgetFolder(old);
+      } catch (e) {
+        debugPrint('Could not let go of the folder: $e');
+      }
+    }
+    notifyListeners();
+  }
+
+  String? _tried;
+  Future<void>? _backing;
+
+  /// Writes today's file if anything differs from the last try. [again] tries
+  /// even so, as when the app is opened.
+  Future<void> autoBackup({bool again = false}) async {
+    if (again) _tried = null;
+    // One at a time; the running one looks again when it is done.
+    return _backing ??= _keep().whenComplete(() => _backing = null);
+  }
+
+  Future<void> _keep() async {
+    var changed = false;
+    while (true) {
+      final folder = autoFolder;
+      // An empty list never replaces a backup.
+      if (folder == null || _items.isEmpty) break;
+      final day = today.toIso8601String().substring(0, 10);
+      final text = writeBackup(backup());
+      if (_tried == '$folder $day $text') break;
+      _tried = '$folder $day $text';
+      final failed = autoFailed;
+      final last = autoBackedUp;
+      try {
+        await writeToFolder(folder, 'subie-auto-$day.json', text, fresh: last == null);
+        // Switched off or moved while it was writing.
+        if (autoFolder != folder) continue;
+        await _prefs.setString('autoAt', today.toIso8601String());
+        await _prefs.setBool('autoFailed', false);
+        changed = changed || failed || last != today;
+      } catch (e) {
+        debugPrint('Automatic backup failed: $e');
+        if (autoFolder != folder) continue;
+        await _prefs.setBool('autoFailed', true);
+        changed = changed || !failed;
+      }
+    }
+    if (changed) notifyListeners();
+  }
+
+  Backup backup() => (
+    items: items,
+    settings: {
+      'remindersOn': remindersOn,
+      'remindAt': remindAt,
+      'defaultReminders': defaultReminders,
+      'defaultPay': defaultPay,
+      'findLogos': findLogos,
+      'budget': budget,
+      'askUse': askUse,
+      'bankTax': bankTax,
+      'ownRates': ownRates,
+      for (final g in Group.values) g.key: groups(g),
+    },
+  );
+
+  /// With [replace], the backup becomes everything, settings too. Without it,
+  /// its subscriptions are added, over any with the same id.
+  ///
+  /// The list is written before anything else, so a write that fails leaves
+  /// everything as it was.
+  Future<void> restore(Backup b, {required bool replace}) async {
+    final mine = {for (final g in Group.values) g: _items.isEmpty ? _prefs.getStringList(g.key) : null};
+    final next = replace ? <Subscription>[] : [..._items];
+    for (final s in b.items) {
+      final i = next.indexWhere((e) => e.id == s.id);
+      i < 0 ? next.add(s) : next[i] = s;
+    }
+    if (!await _prefs.setString(_key, jsonEncode([for (final s in next) s.toJson()]))) {
+      throw StateError('Storage refused the write');
+    }
+    _items
+      ..clear()
+      ..addAll(next);
+    try {
+      if (replace) {
+        _list = null;
+        await _applySettings(b.settings);
+      }
+      // Names that only came with a subscription are kept, so they outlive it.
+      for (final g in Group.values) {
+        final names = {...?mine[g], ...groups(g)}.toList();
+        if (mine[g] != null || names.any((n) => !(_prefs.getStringList(g.key) ?? g.atFirst).contains(n))) {
+          await _prefs.setStringList(g.key, names);
+        }
+      }
+    } finally {
+      notifyListeners();
+      await _remind();
+    }
+    unawaited(refreshRates(ifStale: true));
+  }
+
+  Future<void> _applySettings(Map<String, Object?> v) async {
+    if (v['remindersOn'] case final bool on) await _prefs.setBool('remindersOn', on);
+    if (v['remindAt'] case final int at when at >= 0 && at < 24 * 60) await _prefs.setInt('remindAt', at);
+    if (v['defaultReminders'] case final List days) {
+      await _prefs.setStringList('defaultReminders', [for (final d in days.whereType<int>()) if (d >= 0 && d <= 365) '$d']);
+    }
+    if (v['defaultPay'] case final String pay when payments.contains(pay)) await _prefs.setString('defaultPay', pay);
+    if (v['findLogos'] case final bool find) await _prefs.setBool('findLogos', find);
+    if (v['budget'] case final int most when most >= 0 && most <= maxBudget) await _prefs.setInt('budget', most);
+    if (v['bankTax'] case final num tax when tax >= 0 && tax <= maxTax) await _prefs.setDouble('bankTax', tax.toDouble());
+    if (v['askUse'] case final bool ask) await _prefs.setBool('askUse', ask);
+    if (v['ownRates'] case final Map own) await _prefs.setString('ownRates', jsonEncode(own));
+    for (final g in Group.values) {
+      if (v[g.key] case final List names) {
+        final good = {for (final n in names.whereType<String>()) if (n.trim().isNotEmpty) n}.toList();
+        if (good.isNotEmpty) await _prefs.setStringList(g.key, good);
+      }
+    }
+  }
+
+  Future<void> _write() async {
+    // Never filtered to a list that is gone.
+    if (_list != null && !groups(Group.list).contains(_list)) _list = null;
+    notifyListeners();
+    await _prefs.setString(
+      _key,
+      jsonEncode([for (final s in _items) s.toJson()]),
+    );
+    await _remind();
+    unawaited(refreshRates(ifStale: true));
+  }
+
+  /// What charges on each day of [month], by day number.
+  Map<int, List<Subscription>> chargeDays(DateTime month) {
+    final from = DateTime(month.year, month.month);
+    final to = DateTime(month.year, month.month + 1, 0);
+    final out = <int, List<Subscription>>{};
+    for (final s in shown) {
+      for (final d in s.chargesBetween(from, to)) {
+        (out[d.day] ??= []).add(s);
+      }
+    }
+    return out;
+  }
+
+  int monthTotal(DateTime month) {
+    final from = DateTime(month.year, month.month);
+    final to = DateTime(month.year, month.month + 1, 0);
+    final known = rates;
+    // Added up first and rounded once, so shares don't drift.
+    return sumInPkr(_together([for (final s in shown) s.totalsBetween(from, to)]), known);
+  }
+
+  /// Still to be charged from today to the end of [month].
+  int leftToPay(DateTime month) {
+    var from = DateTime(month.year, month.month);
+    final to = DateTime(month.year, month.month + 1, 0);
+    if (today.isAfter(from)) from = today;
+    return _left(from, to);
+  }
+
+  static Map<String, double> _together(Iterable<Map<String, double>> all) {
+    final out = <String, double>{};
+    for (final totals in all) {
+      for (final e in totals.entries) {
+        out[e.key] = (out[e.key] ?? 0) + e.value;
+      }
+    }
+    return out;
+  }
+
+  /// Soonest charge first; paused and finished ones last.
+  /// The latest first.
+  List<Subscription> get cancelled => [for (final s in shown) if (s.cancelled != null) s]..sort((a, b) => b.cancelled!.compareTo(a.cancelled!));
+  int get savedAYear => cancelled.fold(0, (sum, s) => sum + sumInPkr({s.currency: s.yearly}, rates));
+  int get savedSoFar => cancelled.fold(0, (sum, s) => sum + sumInPkr(s.saved(today), rates));
+
+  List<Subscription> upcoming() {
+    final far = DateTime(9999);
+    return [for (final s in shown) if (s.cancelled == null) s]
+      ..sort((a, b) => (a.next(today) ?? far).compareTo(b.next(today) ?? far));
+  }
+}

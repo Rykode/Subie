@@ -1,0 +1,784 @@
+/// Adding or changing one subscription.
+library;
+
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../data/links.dart';
+import '../data/logos.dart';
+import '../data/store.dart';
+import '../data/subscription.dart';
+import '../puff/puff.dart';
+import 'controls.dart';
+import 'currency_controls.dart';
+import 'glyph.dart';
+import 'groups.dart';
+import 'parts.dart';
+import 'service_icon.dart';
+import 'theme.dart';
+import 'toast.dart';
+
+void openForm(BuildContext context, Store store, {DateTime? date, Subscription? copy}) {
+  Navigator.push(
+    context,
+    MaterialPageRoute<void>(settings: const RouteSettings(name: 'form'), builder: (_) => FormScreen(store: store, date: date, copy: copy)),
+  );
+}
+
+class FormScreen extends StatefulWidget {
+  const FormScreen({super.key, required this.store, this.existing, this.copy, this.date});
+
+  final Store store;
+  final Subscription? existing;
+
+  /// One to start a new subscription from.
+  final Subscription? copy;
+  final DateTime? date;
+
+  @override
+  State<FormScreen> createState() => _FormScreenState();
+}
+
+class _FormScreenState extends State<FormScreen> {
+  late final old = widget.existing;
+
+  /// What the fields start from.
+  late final seed = widget.existing ?? widget.copy;
+  late final _name = TextEditingController(text: seed?.name ?? '')..addListener(_typed);
+
+  /// Its own notifier, so a logo arriving redraws the icon and nothing else.
+  late final _logo = ValueNotifier<String?>(seed?.logo);
+  late var _asked = seed?.name ?? '';
+  Timer? _wait;
+
+  /// The saved logo was removed on this screen, though not saved yet.
+  var _dropped = false;
+
+  /// The lookup for [_asked] while it is still running.
+  Future<String?>? _looking;
+
+  void _typed() {
+    final name = _name.text.trim();
+    if (name == _asked) return _edited();
+    _asked = name;
+    _wait?.cancel();
+    _looking = null;
+    final kept = name != seed?.name ? null : (_dropped ? '' : seed?.logo);
+    _logo.value = kept;
+    _edited();
+    // Wait for a pause in typing before sending anything.
+    if (kept == null && _wantsLogo(name)) {
+      _wait = Timer(const Duration(milliseconds: 700), () => _look(name));
+    }
+  }
+
+  /// What was said to be wrong may be right by now.
+  void _edited() => setState(() => _problem = null);
+
+  /// Everything that can be changed here, to tell whether anything has been.
+  String get _state => [
+    _name.text, _price.text, _tax.text, _every.text, _note.text, _cancel.text, _currency, _cycle, _people, _first, _trial,
+    _remind.toList()..sort(), _category, _pay, _cardMonth, _cardYear, _list, _dropped,
+  ].join('|');
+  late final _atFirst = _state;
+
+  Future<void> _leave() async {
+    final navigator = Navigator.of(context);
+    final drop = await showPuffDialog<bool>(
+      context,
+      (context) => AlertDialog(
+        scrollable: true,
+        title: dialogPart(0, Text(old == null ? 'Discard this subscription?' : 'Discard your changes?')),
+        content: dialogPart(1, const Text("What you typed here isn't saved.")),
+        actions: [
+          dialogPart(2, TextButton(onPressed: () => Navigator.pop(context), child: const Text('Keep editing'))),
+          dialogPart(2, TextButton(onPressed: () => Navigator.pop(context, true), style: TextButton.styleFrom(foregroundColor: danger), child: const Text('Discard'))),
+        ],
+      ),
+    );
+    if (drop == true && mounted) navigator.pop();
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    // One saved before its logo could be found gets another try.
+    final e = seed;
+    if (e != null && e.logo == null && _wantsLogo(e.name)) _look(e.name);
+  }
+
+  /// Netflix, Spotify and YouTube are drawn already.
+  bool _wantsLogo(String name) => widget.store.findLogos && searchable(name) && !const ['netflix', 'spotify', 'youtube'].contains(iconFor(name));
+
+  Future<String?> _look(String name) {
+    final looking = findLogo(name);
+    _looking = looking;
+    looking.then((logo) {
+      if (!mounted || _looking != looking) return;
+      _looking = null;
+      _logo.value = logo;
+    });
+    return looking;
+  }
+
+  void _dropLogo() {
+    _wait?.cancel();
+    _looking = null;
+    _dropped = true;
+    // Empty, not null: removed on purpose, so it isn't fetched again.
+    _logo.value = '';
+    _edited();
+  }
+
+  /// Follows the name as it is typed; an untouched name keeps its icon.
+  String get icon => seed != null && _name.text == seed!.name ? seed!.icon : iconFor(_name.text);
+
+  /// Follows the icon until one is picked by hand.
+  String get _category => _picked ?? seed?.category ?? _usual(services[icon]!.category);
+
+  /// The icon's own category, unless it has been renamed or deleted.
+  String _usual(String c) {
+    final all = widget.store.groups(Group.category);
+    return all.contains(c) ? c : all.first;
+  }
+  String? _picked;
+  late final _price = TextEditingController(text: seed == null ? '' : _plain(seed!.amount))..addListener(_edited);
+  late var _currency = seed?.currency ?? 'PKR';
+
+  /// What the bank adds, in percent.
+  late final _tax = TextEditingController(text: seed != null && seed!.tax > 0 ? _plain(seed!.tax) : '')..addListener(_edited);
+  var _taxTyped = false;
+  double get _taxed => (double.tryParse(_tax.text) ?? 0).clamp(0, maxTax).toDouble();
+
+  /// A new one in another currency starts with what the bank usually takes.
+  void _usualTax() {
+    if (seed != null || _taxTyped) return;
+    final usual = widget.store.bankTax;
+    _tax.text = _currency != 'PKR' && usual > 0 ? _plain(usual) : '';
+  }
+
+  static String _plain(double v) => v == v.roundToDouble() ? '${v.round()}' : v.toStringAsFixed(2);
+
+  Future<void> _pickCurrency(BuildContext anchor) async {
+    final code = await pickFrom<String>(anchor, {for (final c in currencies.entries) c.key: '${c.key}  ${c.value.$2}'});
+    if (code == null || !mounted) return;
+    setState(() {
+      _currency = code;
+      _usualTax();
+    });
+    // Rupees are whole.
+    final typed = double.tryParse(_price.text);
+    if (code == 'PKR' && typed != null) _price.text = '${typed.round()}';
+    if (code != 'PKR' && !widget.store.rates.containsKey(code)) await widget.store.refreshRates();
+  }
+
+  /// Under the price: what it comes to in rupees.
+  Widget _converted() => ListenableBuilder(
+    listenable: widget.store,
+    builder: (context, _) {
+      final rate = widget.store.rates[_currency];
+      final typed = double.tryParse(_price.text) ?? 0;
+      return Text(
+        rate == null ? 'No rate yet. Type one in Settings.' : '≈ ${money((typed * rate * (1 + _taxed / 100)).round())}${_taxed > 0 ? ' with bank charges' : ''}  ·  1 $_currency = ${rateText(rate)}',
+        textAlign: TextAlign.center,
+        style: dim.copyWith(fontSize: 13),
+      );
+    },
+  );
+  late final _every = TextEditingController(text: '${seed?.everyDays ?? 30}')..addListener(_edited);
+  late var _cycle = seed?.cycle ?? Cycle.monthly;
+  late var _people = seed?.people ?? 1;
+  // A copy starts from its next charge, so nothing past is counted twice.
+  late final _copied = widget.copy?.copyStart(widget.store.today);
+  late var _first = _copied?.first ?? seed?.first ?? widget.date ?? widget.store.today;
+  late var _trial = widget.copy != null ? widget.copy!.trial && widget.copy!.first == _first && !_first.isBefore(widget.store.today) : seed?.trial ?? false;
+
+  /// Whether the start is still the held-back one the copy came with.
+  bool get _held => _copied != null && _copied.held.isNotEmpty && _first == _copied.first;
+
+  /// The first payment as it will be saved. The hold only makes sense billed as
+  /// the original was: changed, the copy starts at the next charge itself.
+  DateTime get _start => _held && _cycle != widget.copy!.cycle ? _copied!.held.single.to! : _first;
+  late final _remind = {...seed?.reminders ?? widget.store.defaultReminders};
+  late var _pay = seed?.payWith ?? widget.store.defaultPay;
+  // 0 when no expiry is kept.
+  late var _cardMonth = seed?.cardEnds?.month ?? 0;
+  late var _cardYear = seed?.cardEnds?.year ?? widget.store.today.year;
+  // A new one joins the list being looked at, so it doesn't seem to vanish.
+  late var _list = seed?.list ?? widget.store.list ?? widget.store.groups(Group.list).first;
+  late final _note = TextEditingController(text: seed?.note ?? '')..addListener(_edited);
+  late final _cancel = TextEditingController(text: seed?.cancelUrl ?? '')..addListener(_edited);
+  String? _problem;
+  var _saving = false;
+
+  @override
+  void dispose() {
+    _wait?.cancel();
+    _name.dispose();
+    _logo.dispose();
+    _price.dispose();
+    _every.dispose();
+    _note.dispose();
+    _cancel.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    if (_saving) return;
+    final name = _name.text.trim();
+    final price = double.tryParse(_price.text);
+    final every = int.tryParse(_every.text) ?? 0;
+    final problem = name.isEmpty
+        ? 'Give it a name.'
+        : price == null
+        ? (_currency == 'PKR' ? 'Enter the price in whole rupees.' : 'Enter the price.')
+        : _cycle == Cycle.custom && (every < 1 || every > maxDays)
+        ? 'Days between charges: 1 to $maxDays.'
+        : _cancel.text.trim().isNotEmpty && webLink(_cancel.text) == null
+        ? "The cancel link isn't a web address."
+        : null;
+    if (problem != null) return setState(() => _problem = problem);
+    _saving = true;
+    // As it is now: a sheet opened over this form may have changed it.
+    var was = old;
+    for (final s in widget.store.items) {
+      if (s.id == old?.id) was = s;
+    }
+    final today = widget.store.today;
+    var earlier = was?.earlier ?? const <Price>[];
+    final moved = was != null && was.first != _start;
+    final billing = was != null && (was.cycle != _cycle || (_cycle == Cycle.custom && was.everyDays != every));
+    final split = was != null && was.people != _people;
+    final taxed = was != null && was.tax != _taxed;
+    final priced = was != null && (was.amount != price || was.currency != _currency);
+    final repriced = was != null && (priced || billing || split || taxed || moved);
+    var kept = false;
+    if (repriced && was.chargedBefore(today)) {
+      // Everything the answer will cover, each said.
+      String often(Cycle c, int days) => switch (c) {
+        Cycle.monthly => 'monthly',
+        Cycle.yearly => 'yearly',
+        Cycle.once => 'one-time',
+        Cycle.custom => 'every $days days',
+      };
+      String heads(int n) => n == 1 ? 'just you' : '$n people';
+      String date(DateTime d) => '${shortDate(d)} ${d.year}';
+      final changes = [
+        if (priced) ('price', '${money(was.amount, was.currency)} to ${money(price!, _currency)}.'),
+        if (billing) ('billing', 'Billed ${often(was.cycle, was.everyDays)}, now ${often(_cycle, every)}.'),
+        if (moved) ('billing date', 'Counted from ${date(was.first)}, now ${date(_start)}.'),
+        if (split) ('split', 'Shared by ${heads(was.people)}, now ${heads(_people)}.'),
+        if (taxed) ('bank charges', 'Bank charges ${_plain(was.tax)}%, now ${_plain(_taxed)}%.'),
+      ];
+      final changed = await _askPrice(changes.length == 1 ? changes.single.$1 : 'plan', '${changes.map((c) => c.$2).join(' ')} ');
+      if (changed == null || !mounted) {
+        _saving = false;
+        return;
+      }
+      if (changed) {
+        kept = true;
+        // Today's charge has been taken as it was billed until now. If the
+        // billing already changed today, what that change found still holds.
+        final changedToday = was.earlier.where((p) => p.cycle != null && p.made == today);
+        final gone = (billing || moved) && (changedToday.isEmpty ? was.chargesBetween(today, today).isNotEmpty : changedToday.first.until.isAfter(today));
+        final from = gone ? DateTime(today.year, today.month, today.day + 1) : today;
+        earlier = was.pricesAfter(price!, _currency, from, often: _cycle, days: _cycle == Cycle.custom ? every : 30, split: _people, charges: _taxed, from: _start, made: today);
+      }
+    }
+    // The question may have been up a while: take in what was marked meanwhile.
+    for (final s in widget.store.items) {
+      if (s.id == old?.id) was = s;
+    }
+    // Saved before the logo arrived: add it afterwards.
+    final late = (_wait?.isActive ?? false) ? _look(name) : _looking;
+    _wait?.cancel();
+    final store = widget.store;
+    final id = old?.id ?? DateTime.now().microsecondsSinceEpoch.toString();
+    final navigator = Navigator.of(context);
+    final copied = widget.copy != null;
+    // A copy goes back to the list, where it can be seen.
+    copied ? navigator.popUntil((route) => route.isFirst) : navigator.pop();
+    // It may have arrived in the store while this screen was open.
+    final current = store.items.where((s) => s.id == id && s.name == name);
+    final saved = Subscription(
+        id: id,
+        logo: _logo.value ?? (current.isEmpty ? null : current.first.logo),
+        name: name,
+        icon: icon,
+        amount: price!,
+        currency: _currency,
+        note: _note.text.trim(),
+        earlier: earlier,
+        cancelUrl: _cancel.text.trim(),
+        first: _start,
+        people: _people,
+        cycle: _cycle,
+        everyDays: _cycle == Cycle.custom ? every : 30,
+        // Nothing renews after a one-time charge, so it can't be a trial.
+        trial: _trial && _cycle != Cycle.once,
+        reminders: _remind.toList()..sort(),
+        category: _category,
+        payWith: _pay,
+        cardEnds: _pay == 'Bank card' && _cardMonth > 0 ? DateTime(_cardYear, _cardMonth) : null,
+        list: _list,
+        // The hold belongs to the start it came with.
+        // A start moved since takes with it whatever was held back before it.
+        pauses: was == null
+            ? (_held && _start == _first ? _copied!.held : const [])
+            : _start == was.first || kept
+            ? was.pauses
+            : [for (final p in was.pauses) if (p.to == null || !p.from.isBefore(was.first)) p],
+        tax: _taxed,
+        paidTo: was?.paidTo,
+        payments: was?.payments ?? const [],
+        // Just added, so there is nothing to ask about yet.
+        checked: was == null ? widget.store.today : was.checked,
+        cancelled: was?.cancelled,
+    );
+    // Paid ahead of a real change keeps what was paid; otherwise it follows.
+    var after = billing || moved ? saved.rescheduled(today, billing: billing, corrected: !kept) : saved;
+    // Only a price that was typed wrong: a date put right changes no amount.
+    if ((priced || split || taxed) && !kept) after = after.repriced();
+    if (copied) showUndo('$name added', () => store.remove(id));
+    await widget.store.save(after);
+    final logo = await late;
+    if (logo == null) return;
+    for (final s in store.items) {
+      if (s.id == id && s.name == name && s.logo != '') return store.save(s.withLogo(logo));
+    }
+  }
+
+  /// True if the price really changed, false if the old one was typed wrong;
+  /// null to keep editing.
+  Future<bool?> _askPrice(String what, String from) {
+    // Each part follows the box in.
+    Widget part(int i, Widget child) =>
+        Reveal(index: i, time: const Duration(milliseconds: 200), step: 13, rise: 8, scale: 1, child: child);
+    return showPuffDialog<bool>(
+      context,
+      (context) => AlertDialog(
+        scrollable: true,
+        title: part(0, Text('Did the $what change?')),
+        content: part(
+          1,
+          Text(
+            '$from'
+            'If it changed, past charges stay as they were.',
+          ),
+        ),
+        actions: [
+          part(2, TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel'))),
+          part(2, TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Fix a mistake'))),
+          part(2, TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('It changed'))),
+        ],
+      ),
+    );
+  }
+
+  /// No question first: the message that follows takes it back.
+  Future<void> _delete() async {
+    final store = widget.store;
+    final at = store.indexOf(old!.id);
+    if (at < 0) return;
+    // As saved, not as this screen has it: a logo may have landed since.
+    final gone = store.items[at];
+    // Every drawer underneath was about this subscription.
+    // Home, or a form that was already open underneath.
+    final here = ModalRoute.of(context);
+    Navigator.popUntil(context, (route) => route.isFirst || (route != here && route.settings.name == 'form'));
+    final mark = store.renameMark;
+    showUndo('${gone.name} deleted', () => store.putBack(gone, at, since: mark));
+    await store.remove(gone.id);
+  }
+
+  Future<void> _pickDate() async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _start,
+      firstDate: DateTime(2000),
+      lastDate: DateTime(2100),
+    );
+    if (picked != null && mounted) setState(() => _first = picked);
+  }
+
+  Widget _bare(
+    TextEditingController c,
+    String label,
+    double size, {
+    bool number = false,
+    bool decimal = false,
+    double? width,
+  }) => SizedBox(
+    width: width,
+    child: TextField(
+      controller: c,
+      textAlign: TextAlign.center,
+      keyboardType: number ? TextInputType.numberWithOptions(decimal: decimal) : TextInputType.text,
+      textCapitalization: TextCapitalization.sentences,
+      style: bold.copyWith(fontSize: size),
+      inputFormatters: decimal
+          ? [decimalInput]
+          : number
+          ? [wholeInput]
+          : [LengthLimitingTextInputFormatter(40)],
+      decoration: InputDecoration(
+        hintText: label,
+        hintStyle: bold.copyWith(fontSize: size, color: const Color(0xFF6B6B70)),
+        border: InputBorder.none,
+        isDense: true,
+        contentPadding: const EdgeInsets.symmetric(vertical: 8),
+      ),
+    ),
+  );
+
+  /// Read out as one, name and control, unless there are two controls.
+  Widget _line(String label, Widget control, {bool last = false, bool merge = true}) {
+    final line = Container(
+    constraints: const BoxConstraints(minHeight: 52),
+    margin: const EdgeInsets.symmetric(horizontal: 16),
+    decoration: last ? null : const BoxDecoration(border: Border(bottom: BorderSide(color: Color(0xFF3A3A3D)))),
+    child: Row(
+      children: [
+        // Not flexible, so the value gets all the rest and stays on the right.
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 170),
+          child: Text(label, style: const TextStyle(color: pale, fontSize: 14, fontWeight: FontWeight.w500)),
+        ),
+        const SizedBox(width: 8),
+        // Shrinks rather than overflows at large text sizes.
+        Expanded(
+          child: Align(
+            alignment: Alignment.centerRight,
+            child: FittedBox(fit: BoxFit.scaleDown, child: control),
+          ),
+        ),
+      ],
+    ),
+    );
+    return merge ? MergeSemantics(child: line) : line;
+  }
+
+  /// The four in a row, or two by two when large text would run them together.
+  Widget _billing(BuildContext context, Map<Cycle, String> cycles) {
+    final big = MediaQuery.textScalerOf(context).scale(13) > 15;
+    Widget choice(MapEntry<Cycle, String> c) => Expanded(
+      child: Semantics(
+        selected: _cycle == c.key,
+        child: Press(
+          onTap: () => setState(() => _cycle = c.key),
+          label: c.value,
+          radius: 20,
+          child: AnimatedContainer(
+            duration: Puff.off(context) ? Duration.zero : Puff.glide,
+            curve: Puff.glideCurve,
+            height: big ? 52 : 44,
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            alignment: Alignment.center,
+            decoration: BoxDecoration(color: _cycle == c.key ? const Color(0xFF55555A) : Colors.transparent, borderRadius: BorderRadius.circular(20)),
+            child: ExcludeSemantics(
+              child: FittedBox(fit: BoxFit.scaleDown, child: Text(c.value, style: bold.copyWith(fontSize: 13, color: _cycle == c.key ? Colors.white : soft))),
+            ),
+          ),
+        ),
+      ),
+    );
+    final all = cycles.entries.toList();
+    Widget row(List<MapEntry<Cycle, String>> some) => Row(
+      children: [
+        for (var i = 0; i < some.length; i++) ...[if (i > 0) const SizedBox(width: 4), choice(some[i])],
+      ],
+    );
+    return Container(
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(color: card, borderRadius: BorderRadius.circular(24)),
+      child: big ? Column(children: [row(all.sublist(0, 2)), const SizedBox(height: 4), row(all.sublist(2))]) : row(all),
+    );
+  }
+
+  Widget _menu<T>(T value, Map<T, String> options, ValueChanged<T> onChanged) => DropdownButton<T>(
+    value: value,
+    underline: const SizedBox(),
+    style: bold.copyWith(fontSize: 14, color: ink),
+    icon: const Padding(padding: EdgeInsets.only(left: 4), child: Glyph(Glyph.down, size: 14)),
+    dropdownColor: raised,
+    borderRadius: BorderRadius.circular(12),
+    items: [for (final o in options.entries) DropdownMenuItem(value: o.key, child: Text(o.value))],
+    onChanged: (v) => setState(() => onChanged(v as T)),
+  );
+
+  /// A menu of your own names, with a way to make another.
+  Widget _groupMenu(Group group, String value, ValueChanged<String> onChanged) => DropdownButton<String>(
+    value: value,
+    // As tall as the name needs at large text sizes.
+    itemHeight: null,
+    underline: const SizedBox(),
+    style: bold.copyWith(fontSize: 14, color: ink),
+    icon: const Padding(padding: EdgeInsets.only(left: 4), child: Glyph(Glyph.down, size: 14)),
+    dropdownColor: raised,
+    borderRadius: BorderRadius.circular(12),
+    items: [
+      for (final name in widget.store.groups(group)) DropdownMenuItem(value: name, child: Text(name)),
+      // No name can be empty, so this value is free for it.
+      DropdownMenuItem(value: '', child: Text('+ New', style: bold.copyWith(fontSize: 14, color: accent))),
+    ],
+    onChanged: (v) async {
+      final name = v == '' ? await newGroup(context, widget.store, group) : v;
+      if (name != null && mounted) setState(() => onChanged(name));
+    },
+  );
+
+  /// Free text, under its label.
+  Widget _written(TextEditingController c, String label, int most, {int lines = 1, TextInputType? keyboard}) => Padding(
+    padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+    child: TextField(
+      controller: c,
+      style: bold.copyWith(fontSize: 14),
+      minLines: 1,
+      maxLines: lines,
+      keyboardType: keyboard ?? TextInputType.multiline,
+      textCapitalization: keyboard == null ? TextCapitalization.sentences : TextCapitalization.none,
+      autocorrect: keyboard == null,
+      inputFormatters: [LengthLimitingTextInputFormatter(most)],
+      decoration: InputDecoration(
+        // A box of its own, so it reads as somewhere to type.
+        labelText: label,
+        labelStyle: const TextStyle(color: soft, fontSize: 14, fontWeight: FontWeight.w500),
+        filled: true,
+        fillColor: raised,
+        isDense: true,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
+        // Underline, so the label rises inside the box and not across its edge.
+        border: UnderlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+      ),
+    ),
+  );
+
+  Widget _group(List<Widget> lines) => Container(
+    margin: const EdgeInsets.only(bottom: 12),
+    decoration: BoxDecoration(color: card, borderRadius: BorderRadius.circular(20)),
+    child: Material(type: MaterialType.transparency, child: Column(children: lines)),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    Map<String, String> same(List<String> v) => {for (final x in v) x: x};
+    const cycles = {Cycle.monthly: 'Monthly', Cycle.yearly: 'Yearly', Cycle.once: 'One-time', Cycle.custom: 'Custom'};
+    // With the keyboard up on a phone held sideways, the fields need the room.
+    final cramped = MediaQuery.sizeOf(context).height - MediaQuery.viewInsetsOf(context).bottom < 260;
+    // Read before anything is touched.
+    final dirty = _atFirst != _state;
+    return PopScope(
+      canPop: !dirty,
+      onPopInvokedWithResult: (popped, _) {
+        if (!popped) _leave();
+      },
+      child: Scaffold(
+      body: Stack(
+        children: [
+          SafeArea(
+            child: Column(
+              children: [
+                if (cramped) const SizedBox.shrink() else TopBar(old == null ? 'New subscription' : 'Edit subscription'),
+                Expanded(
+                  child: FadeTop(child: ListView(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+                    children: [
+                      // Room round the icon for the corner badge to be tapped.
+                      Center(
+                        child: ValueListenableBuilder(
+                          valueListenable: _logo,
+                          builder: (context, logo, _) => SizedBox(
+                          width: 112,
+                          height: 84,
+                          child: Stack(
+                            children: [
+                              Positioned(
+                                left: 22,
+                                top: 16,
+                                child: Reveal(
+                                  child: AnimatedSwitcher(
+                                    duration: Puff.off(context) ? Duration.zero : Puff.glide,
+                                    switchInCurve: Puff.glideCurve,
+                                    transitionBuilder: (child, a) => ScaleTransition(
+                                      scale: Tween(begin: .88, end: 1.0).animate(a),
+                                      child: FadeTransition(opacity: a, child: child),
+                                    ),
+                                    child: ServiceIcon(icon, key: ValueKey(logo ?? icon), logo: logo, size: 68),
+                                  ),
+                                ),
+                              ),
+                              if (logo != null && logo.isNotEmpty)
+                                Positioned(
+                                  top: 0,
+                                  right: 0,
+                                  child: Reveal(
+                                    rise: 0,
+                                    scale: .6,
+                                    child: Press(
+                                      onTap: _dropLogo,
+                                      label: 'Remove logo',
+                                      radius: 22,
+                                      child: SizedBox(
+                                        width: 44,
+                                        height: 44,
+                                        child: Center(
+                                          child: Container(
+                                            width: 24,
+                                            height: 24,
+                                            alignment: Alignment.center,
+                                            decoration: BoxDecoration(
+                                              color: raised,
+                                              shape: BoxShape.circle,
+                                              border: Border.all(color: bg, width: 2),
+                                            ),
+                                            child: const Glyph(Glyph.close, size: 11, stroke: 3),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                          ),
+                        ),
+                      ),
+                      _bare(_name, 'Name', 20),
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Builder(
+                              builder: (anchor) => Press(
+                                onTap: () => _pickCurrency(anchor),
+                                label: 'Currency, $_currency',
+                                child: ExcludeSemantics(
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                                    child: Row(
+                                      children: [
+                                        Text(currencies[_currency]!.$1, style: bold.copyWith(fontSize: 20, color: soft)),
+                                        const SizedBox(width: 2),
+                                        const Glyph(Glyph.down, size: 14),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Semantics(label: 'Price', child: IntrinsicWidth(child: _bare(_price, '0', 44, number: true, decimal: _currency != 'PKR'))),
+                          ],
+                        ),
+                      ),
+                      if (_currency != 'PKR') _converted(),
+                      const SizedBox(height: 12),
+                      _billing(context, cycles),
+                      const SizedBox(height: 12),
+                      Reveal(
+                        index: 1,
+                        child: _group([
+                          _line(
+                            'Split between',
+                            _menu<int>(_people, {1: 'Just me', for (var i = 2; i <= maxPeople; i++) i: '$i people'}, (v) => setState(() => _people = v)),
+                          ),
+                          if (_cycle == Cycle.custom) _line('Days between', _bare(_every, '30', 14, number: true, width: 80)),
+                          _line(
+                            _trial && _cycle != Cycle.once ? 'Trial ends' : 'First payment',
+                            TextButton(
+                              onPressed: _pickDate,
+                              style: TextButton.styleFrom(foregroundColor: ink, padding: EdgeInsets.zero, minimumSize: const Size(48, 44)),
+                              child: Text('${shortDate(_start)} ${_start.year}', style: bold.copyWith(fontSize: 14)),
+                            ),
+                          ),
+                          if (_cycle != Cycle.once) _line('Free trial', Switch(value: _trial, activeThumbColor: accent, onChanged: (v) => setState(() => _trial = v))),
+                          _line(
+                            'Bank charges',
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                SizedBox(
+                                  width: 80,
+                                  child: TextField(
+                                    controller: _tax,
+                                    onChanged: (_) => _taxTyped = true,
+                                    textAlign: TextAlign.end,
+                                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                                    inputFormatters: [percentInput],
+                                    style: bold.copyWith(fontSize: 14),
+                                    decoration: const InputDecoration(hintText: '0', border: InputBorder.none, isDense: true),
+                                  ),
+                                ),
+                                Text(' %', style: bold.copyWith(fontSize: 14, color: soft)),
+                              ],
+                            ),
+                          ),
+                          ReminderChips(_remind, onToggle: (d) => setState(() => _remind.contains(d) ? _remind.remove(d) : _remind.add(d))),
+                        ]),
+                      ),
+                      const SizedBox(height: 2),
+                      Reveal(
+                        index: 2,
+                        child: _group([
+                          _line('Category', _groupMenu(Group.category, _category, (v) => _picked = v)),
+                          _line('Pay with', _menu(_pay, same(payments), (v) => _pay = v)),
+                          if (_pay == 'Bank card')
+                            _line(
+                              'Card expires',
+                              merge: false,
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  _menu<int>(_cardMonth, {0: 'Not set', for (var m = 1; m <= 12; m++) m: months[m - 1].substring(0, 3)}, (v) => setState(() => _cardMonth = v)),
+                                  if (_cardMonth > 0) ...[
+                                    const SizedBox(width: 8),
+                                    // A year already past stays in the list, so it can be shown.
+                                    _menu<int>(_cardYear, {for (final y in {_cardYear, for (var n = 0; n <= 12; n++) widget.store.today.year + n}.toList()..sort()) y: '$y'}, (v) => setState(() => _cardYear = v)),
+                                  ],
+                                ],
+                              ),
+                            ),
+                          _line('List', _groupMenu(Group.list, _list, (v) => _list = v), last: true),
+                        ]),
+                      ),
+                      Reveal(
+                        index: 3,
+                        child: _group([
+                          _written(_cancel, 'Cancel link', 300, keyboard: TextInputType.url),
+                          _written(_note, 'Note', 500, lines: 4),
+                        ]),
+                      ),
+                      if (old != null)
+                        TextButton(
+                          onPressed: _delete,
+                          style: TextButton.styleFrom(foregroundColor: const Color(0xFFFFB4AB), minimumSize: const Size(48, 48)),
+                          child: const Text('Delete subscription'),
+                        ),
+                    ],
+                  )),
+                ),
+                Padding(
+                  padding: EdgeInsets.fromLTRB(16, 0, 16, cramped ? 4 : 16),
+                  child: Column(
+                    children: [
+                      if (_problem != null)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: Semantics(liveRegion: true, child: Text(_problem!, style: const TextStyle(color: Color(0xFFFFB4AB)))),
+                        ),
+                      BigButton('Save', color: ink, textColor: bg, height: cramped ? 40 : 52, radius: 26, fontSize: 16, onTap: _save),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    ),
+    );
+  }
+}
