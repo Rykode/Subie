@@ -12,6 +12,7 @@ import '../data/subscription.dart';
 import '../puff/puff.dart';
 import 'lock.dart';
 import 'parts.dart';
+import 'kit.dart';
 import 'theme.dart';
 import 'toast.dart';
 
@@ -127,26 +128,18 @@ class _BackupControlsState extends State<BackupControls> {
     if (store.items.isEmpty) {
       replace = true;
     } else {
-      // Each part follows the box in.
-      Widget part(int i, Widget child) =>
-          Reveal(index: i, time: const Duration(milliseconds: 200), step: 13, rise: 8, scale: 1, child: child);
       final choice = await showPuffDialog<bool>(
         context,
-        (context) => AlertDialog(
-          // Large text must be able to reach the end of the explanation.
-          scrollable: true,
-          title: part(0, Text('Restore ${_count(found.items.length)}?')),
-          content: part(
-            1,
-            const Text(
-              'Add keeps what you have and updates the ones in the backup. '
-              'Replace removes what you have, and takes the settings from the backup too.',
-            ),
+        (context) => PuffDialog(
+          title: 'Restore ${_count(found.items.length)}?',
+          content: const Text(
+            'Add keeps what you have and updates the ones in the backup. '
+            'Replace removes what you have, and takes the settings from the backup too.',
           ),
           actions: [
-            part(2, TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel'))),
-            part(2, TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('Replace'))),
-            part(2, TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Add'))),
+            ('Cancel', () => Navigator.pop(context), Kind.plain),
+            ('Replace', () => Navigator.pop(context, true), Kind.danger),
+            ('Add', () => Navigator.pop(context, false), Kind.main),
           ],
         ),
       );

@@ -7,6 +7,7 @@ import '../data/store.dart';
 import '../data/subscription.dart';
 import '../puff/puff.dart';
 import 'parts.dart';
+import 'kit.dart';
 import 'theme.dart';
 
 /// Any number of reminders; none means never.
@@ -105,8 +106,8 @@ class _NotificationControlsState extends State<NotificationControls> {
 
   Future<void> _pickTime() async {
     final at = store.remindAt;
-    final picked = await showTimePicker(context: context, initialTime: timeOf(at));
-    if (picked != null) await store.setReminders(at: picked.hour * 60 + picked.minute);
+    final picked = await showPuffDialog<int>(context, (_) => TimeDialog(minute: at));
+    if (picked != null) await store.setReminders(at: picked);
   }
 
   Future<void> _test() async {
@@ -129,7 +130,7 @@ class _NotificationControlsState extends State<NotificationControls> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           MergeSemantics(
-            child: SettingLine('Notifications', Switch(value: store.remindersOn, activeThumbColor: accent, onChanged: (v) async {
+            child: SettingLine('Notifications', Toggle(value: store.remindersOn, onChanged: (v) async {
               await store.setReminders(on: v);
               await _look();
             })),

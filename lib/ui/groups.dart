@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import '../data/store.dart';
 import '../puff/puff.dart';
 import 'parts.dart';
+import 'kit.dart';
 import 'theme.dart';
 
 String _word(Group g) => g == Group.list ? 'list' : 'category';
@@ -96,10 +97,6 @@ class _NameDialogState extends State<_NameDialog> {
     Navigator.pop(context, name);
   }
 
-  // Each part follows the box in.
-  Widget _part(int i, Widget child) =>
-      Reveal(index: i, time: const Duration(milliseconds: 200), step: 13, rise: 8, scale: 1, child: child);
-
   /// What deleting would move, and where.
   String? get _moves {
     final old = widget.old;
@@ -112,33 +109,30 @@ class _NameDialogState extends State<_NameDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    scrollable: true,
-    title: _part(0, Text('${widget.old == null ? 'New' : 'Edit'} ${_word(widget.group)}')),
-    content: _part(
-      1,
-      Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          TextField(
-            controller: _name,
-            autofocus: true,
-            textCapitalization: TextCapitalization.sentences,
-            inputFormatters: [LengthLimitingTextInputFormatter(maxGroupName)],
-            decoration: InputDecoration(hintText: 'Name', errorText: _problem, errorMaxLines: 3),
-            onSubmitted: (_) => _save(),
-          ),
-          if (_moves != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(_moves!, style: dim)),
-        ],
-      ),
+  Widget build(BuildContext context) => PuffDialog(
+    title: '${widget.old == null ? 'New' : 'Edit'} ${_word(widget.group)}',
+    content: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        TextField(
+          controller: _name,
+          autofocus: true,
+          textCapitalization: TextCapitalization.sentences,
+          inputFormatters: [LengthLimitingTextInputFormatter(maxGroupName)],
+          style: bold.copyWith(fontSize: 16, color: ink),
+          contextMenuBuilder: fieldMenu,
+          decoration: field(hint: 'Name', error: _problem),
+          onSubmitted: (_) => _save(),
+        ),
+        if (_moves != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(_moves!, style: dim)),
+      ],
     ),
     actions: [
-      _part(2, TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel'))),
+      ('Cancel', () => Navigator.pop(context), Kind.plain),
       // The last one of a kind stays.
-      if (widget.old != null && widget.store.groups(widget.group).length > 1)
-        _part(2, TextButton(onPressed: () => Navigator.pop(context, ''), style: TextButton.styleFrom(foregroundColor: danger), child: const Text('Delete'))),
-      _part(2, TextButton(onPressed: _save, child: const Text('Save'))),
+      if (widget.old != null && widget.store.groups(widget.group).length > 1) ('Delete', () => Navigator.pop(context, ''), Kind.danger),
+      ('Save', _save, Kind.main),
     ],
   );
 }

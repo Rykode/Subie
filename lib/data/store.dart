@@ -145,6 +145,35 @@ class Store extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// The order of the home list: by 'next' charge, 'price' (what a month of it costs) or 'name'.
+  String get sort => _prefs.getString('sort') ?? 'next';
+  Future<void> setSort(String v) async {
+    if (!sorts.containsKey(v)) return;
+    await _prefs.setString('sort', v);
+    notifyListeners();
+  }
+
+  static const sorts = {'next': 'Next charge', 'price': 'Monthly cost', 'name': 'Name'};
+
+  /// The home list, in the order asked for.
+  List<Subscription> listed() {
+    final all = upcoming();
+    final known = rates;
+    // A month of it, in rupees; one with no rate goes last.
+    double cost(Subscription s) {
+      final month = s.cycle == Cycle.once ? s.share : s.yearly / 12;
+      return (inPkr(month, s.currency, known) ?? -1).toDouble();
+    }
+
+    if (sort == 'name') all.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    // Ended and paused ones cost nothing now, so they stay at the bottom.
+    int gone(Subscription s) => s.next(today) == null ? 1 : 0;
+    if (sort == 'price') {
+      all.sort((a, b) => gone(a) != gone(b) ? gone(a) - gone(b) : cost(b).compareTo(cost(a)));
+    }
+    return all;
+  }
+
   /// Whether to ask now and then if something is still used.
   bool get askUse => _prefs.getBool('askUse') ?? true;
   Future<void> setAskUse(bool v) async {
@@ -511,6 +540,7 @@ class Store extends ChangeNotifier {
       'findLogos': findLogos,
       'budget': budget,
       'askUse': askUse,
+      'sort': sort,
       'bankTax': bankTax,
       'ownRates': ownRates,
       for (final g in Group.values) g.key: groups(g),
@@ -565,6 +595,7 @@ class Store extends ChangeNotifier {
     if (v['budget'] case final int most when most >= 0 && most <= maxBudget) await _prefs.setInt('budget', most);
     if (v['bankTax'] case final num tax when tax >= 0 && tax <= maxTax) await _prefs.setDouble('bankTax', tax.toDouble());
     if (v['askUse'] case final bool ask) await _prefs.setBool('askUse', ask);
+    if (v['sort'] case final String by when sorts.containsKey(by)) await _prefs.setString('sort', by);
     if (v['ownRates'] case final Map own) await _prefs.setString('ownRates', jsonEncode(own));
     for (final g in Group.values) {
       if (v[g.key] case final List names) {

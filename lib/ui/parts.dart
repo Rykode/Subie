@@ -8,11 +8,15 @@ import '../data/links.dart';
 import '../data/subscription.dart';
 import '../puff/puff.dart';
 import 'glyph.dart';
+import 'kit.dart';
 import 'service_icon.dart';
 import 'theme.dart';
 
 class SubRow extends StatelessWidget {
-  const SubRow(this.sub, {super.key, required this.rates, required this.note, required this.onTap, this.inSheet = false, this.on, this.onLongPress, this.picked});
+  const SubRow(this.sub, {super.key, required this.rates, required this.note, required this.onTap, this.inSheet = false, this.on, this.onLongPress, this.picked, this.soon = false});
+
+  /// Charged within the week, so the note is said in a warmer colour.
+  final bool soon;
 
   final VoidCallback? onLongPress;
 
@@ -66,7 +70,7 @@ class SubRow extends StatelessWidget {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Text(sub.name, style: bold.copyWith(fontSize: 16), overflow: TextOverflow.ellipsis),
-                        Text(note, style: dim.copyWith(fontSize: 13, color: soft)),
+                        Text(note, style: dim.copyWith(fontSize: 13, color: soon ? warm : soft)),
                       ],
                     ),
                   ),
@@ -103,8 +107,25 @@ String rowNote(Subscription s, DateTime today) {
   if (next == null) return 'Ended';
   // Only while something is still to be charged to it, as the reminder has it.
   if (s.cardRunsOut(today) case final last? when s.next(DateTime(last.year, last.month)) != null) return last.isBefore(today) ? 'Card expired' : 'Card expires ${shortDate(last)}';
-  if (s.trial && next == s.first) return 'Trial ends ${shortDate(next)}';
-  return '${cycleName(s)} · ${next == today ? 'today' : shortDate(next)}';
+  if (s.trial && next == s.first) return 'Trial ends ${_when(next, today)}';
+  return '${cycleName(s)} · ${_when(next, today)}';
+}
+
+int _daysTo(DateTime d, DateTime today) => (d.difference(today).inHours / 24).round();
+
+/// Counted while it is close, dated once it isn't.
+String _when(DateTime d, DateTime today) => switch (_daysTo(d, today)) {
+  0 => 'today',
+  1 => 'tomorrow',
+  > 1 && <= 6 && final days => 'in $days days',
+  _ => shortDate(d),
+};
+
+/// Still to be charged today or in the six days after, as the total above counts.
+bool chargesSoon(Subscription s, DateTime today) {
+  if (s.cancelled != null || s.paused) return false;
+  final next = s.next(today);
+  return next != null && !s.isPaid(next) && _daysTo(next, today) <= 6;
 }
 
 String cycleName(Subscription s) => switch (s.cycle) {
@@ -285,11 +306,10 @@ Future<void> openOrCopy(BuildContext context, Uri link) async {
     if (!context.mounted) return;
     await showPuffDialog<void>(
       context,
-      (context) => AlertDialog(
-        scrollable: true,
-        title: dialogPart(0, const Text("Couldn't open it")),
-        content: dialogPart(1, Text('The link is copied:\n$link')),
-        actions: [dialogPart(2, TextButton(onPressed: () => Navigator.pop(context), child: const Text('OK')))],
+      (context) => PuffDialog(
+        title: "Couldn't open it",
+        content: Text('The link is copied:\n$link'),
+        actions: [('OK', () => Navigator.pop(context), Kind.main)],
       ),
     );
   }
@@ -325,26 +345,6 @@ class SheetTitle extends StatelessWidget {
 
 /// One part of a dialog, following the box in.
 Widget dialogPart(int i, Widget child) => Reveal(index: i, time: const Duration(milliseconds: 200), step: 13, rise: 8, scale: 1, child: child);
-
-/// A menu that opens under the thing that was tapped.
-Future<T?> pickFrom<T>(BuildContext context, Map<T, String> options) {
-  final box = context.findRenderObject()! as RenderBox;
-  final at = box.localToGlobal(Offset(0, box.size.height));
-  final screen = MediaQuery.sizeOf(context);
-  final menu = showMenu<T>(
-    context: context,
-    color: raised,
-    position: RelativeRect.fromLTRB(at.dx, at.dy, screen.width - at.dx - box.size.width, 0),
-    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-    items: [
-      for (final o in options.entries)
-        PopupMenuItem(value: o.key, child: Text(o.value, style: bold.copyWith(fontSize: 14))),
-    ],
-  );
-  // No room below: it opens over its own button, under a finger still tapping.
-  if (screen.height - MediaQuery.paddingOf(context).bottom - at.dy < options.length * 48 + 24) holdTaps();
-  return menu;
-}
 
 /// The grip at the top of a drawer.
 class Grip extends StatelessWidget {

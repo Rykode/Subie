@@ -16,7 +16,9 @@ import 'currency_controls.dart';
 import 'glyph.dart';
 import 'groups.dart';
 import 'parts.dart';
+import 'qol.dart';
 import 'service_icon.dart';
+import 'kit.dart';
 import 'theme.dart';
 import 'toast.dart';
 
@@ -88,13 +90,12 @@ class _FormScreenState extends State<FormScreen> {
     final navigator = Navigator.of(context);
     final drop = await showPuffDialog<bool>(
       context,
-      (context) => AlertDialog(
-        scrollable: true,
-        title: dialogPart(0, Text(old == null ? 'Discard this subscription?' : 'Discard your changes?')),
-        content: dialogPart(1, const Text("What you typed here isn't saved.")),
+      (context) => PuffDialog(
+        title: old == null ? 'Discard this subscription?' : 'Discard your changes?',
+        content: const Text("What you typed here isn't saved."),
         actions: [
-          dialogPart(2, TextButton(onPressed: () => Navigator.pop(context), child: const Text('Keep editing'))),
-          dialogPart(2, TextButton(onPressed: () => Navigator.pop(context, true), style: TextButton.styleFrom(foregroundColor: danger), child: const Text('Discard'))),
+          ('Keep editing', () => Navigator.pop(context), Kind.plain),
+          ('Discard', () => Navigator.pop(context, true), Kind.danger),
         ],
       ),
     );
@@ -217,6 +218,9 @@ class _FormScreenState extends State<FormScreen> {
   void dispose() {
     _wait?.cancel();
     _name.dispose();
+    _nameFocus.dispose();
+    _settle?.cancel();
+    _priceFocus.dispose();
     _logo.dispose();
     _price.dispose();
     _every.dispose();
@@ -353,25 +357,18 @@ class _FormScreenState extends State<FormScreen> {
   /// True if the price really changed, false if the old one was typed wrong;
   /// null to keep editing.
   Future<bool?> _askPrice(String what, String from) {
-    // Each part follows the box in.
-    Widget part(int i, Widget child) =>
-        Reveal(index: i, time: const Duration(milliseconds: 200), step: 13, rise: 8, scale: 1, child: child);
     return showPuffDialog<bool>(
       context,
-      (context) => AlertDialog(
-        scrollable: true,
-        title: part(0, Text('Did the $what change?')),
-        content: part(
-          1,
-          Text(
-            '$from'
-            'If it changed, past charges stay as they were.',
-          ),
+      (context) => PuffDialog(
+        title: 'Did the $what change?',
+        content: Text(
+          '$from'
+          'If it changed, past charges stay as they were.',
         ),
         actions: [
-          part(2, TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel'))),
-          part(2, TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Fix a mistake'))),
-          part(2, TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('It changed'))),
+          ('Cancel', () => Navigator.pop(context), Kind.plain),
+          ('Fix a mistake', () => Navigator.pop(context, false), Kind.plain),
+          ('It changed', () => Navigator.pop(context, true), Kind.main),
         ],
       ),
     );
@@ -394,19 +391,38 @@ class _FormScreenState extends State<FormScreen> {
   }
 
   Future<void> _pickDate() async {
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: _start,
-      firstDate: DateTime(2000),
-      lastDate: DateTime(2100),
+    FocusScope.of(context).unfocus();
+    final today = widget.store.today;
+    final picked = await showPuffDialog<DateTime>(
+      context,
+      (_) => DateDialog(initial: _start, today: today, month: (context, shown) => showPuffDialog<DateTime>(context, (_) => MonthPicker(shown: shown, now: today))),
     );
     if (picked != null && mounted) setState(() => _first = picked);
   }
+
+  final _nameFocus = FocusNode();
+  late final _priceFocus = FocusNode()..addListener(_showPrice);
+
+  /// The suggestions above fold away as the price takes over, after the list
+  /// has already scrolled to it. Bring it back once they are gone.
+  void _showPrice() {
+    if (!_priceFocus.hasFocus) return;
+    _settle?.cancel();
+    _settle = Timer(Puff.glide + const Duration(milliseconds: 60), () {
+      final at = _priceFocus.context;
+      if (!mounted || at == null || !_priceFocus.hasFocus) return;
+      Scrollable.ensureVisible(at, alignment: .5, duration: Puff.off(context) ? Duration.zero : Puff.glide, curve: Puff.glideCurve);
+    });
+  }
+
+  Timer? _settle;
 
   Widget _bare(
     TextEditingController c,
     String label,
     double size, {
+    FocusNode? focus,
+    VoidCallback? next,
     bool number = false,
     bool decimal = false,
     double? width,
@@ -414,6 +430,10 @@ class _FormScreenState extends State<FormScreen> {
     width: width,
     child: TextField(
       controller: c,
+      focusNode: focus,
+      contextMenuBuilder: fieldMenu,
+      textInputAction: next == null ? null : TextInputAction.next,
+      onSubmitted: next == null ? null : (_) => next(),
       textAlign: TextAlign.center,
       keyboardType: number ? TextInputType.numberWithOptions(decimal: decimal) : TextInputType.text,
       textCapitalization: TextCapitalization.sentences,
@@ -497,33 +517,16 @@ class _FormScreenState extends State<FormScreen> {
     );
   }
 
-  Widget _menu<T>(T value, Map<T, String> options, ValueChanged<T> onChanged) => DropdownButton<T>(
-    value: value,
-    underline: const SizedBox(),
-    style: bold.copyWith(fontSize: 14, color: ink),
-    icon: const Padding(padding: EdgeInsets.only(left: 4), child: Glyph(Glyph.down, size: 14)),
-    dropdownColor: raised,
-    borderRadius: BorderRadius.circular(12),
-    items: [for (final o in options.entries) DropdownMenuItem(value: o.key, child: Text(o.value))],
-    onChanged: (v) => setState(() => onChanged(v as T)),
-  );
+  Widget _menu<T>(T value, Map<T, String> options, ValueChanged<T> onChanged) =>
+      MenuValue<T>(value: value, options: options, onPick: (v) => setState(() => onChanged(v)));
 
   /// A menu of your own names, with a way to make another.
-  Widget _groupMenu(Group group, String value, ValueChanged<String> onChanged) => DropdownButton<String>(
+  Widget _groupMenu(Group group, String value, ValueChanged<String> onChanged) => MenuValue<String>(
     value: value,
-    // As tall as the name needs at large text sizes.
-    itemHeight: null,
-    underline: const SizedBox(),
-    style: bold.copyWith(fontSize: 14, color: ink),
-    icon: const Padding(padding: EdgeInsets.only(left: 4), child: Glyph(Glyph.down, size: 14)),
-    dropdownColor: raised,
-    borderRadius: BorderRadius.circular(12),
-    items: [
-      for (final name in widget.store.groups(group)) DropdownMenuItem(value: name, child: Text(name)),
-      // No name can be empty, so this value is free for it.
-      DropdownMenuItem(value: '', child: Text('+ New', style: bold.copyWith(fontSize: 14, color: accent))),
-    ],
-    onChanged: (v) async {
+    // No name can be empty, so this value is free for "+ New".
+    options: {for (final name in widget.store.groups(group)) name: name, '': '+ New'},
+    special: '',
+    onPick: (v) async {
       final name = v == '' ? await newGroup(context, widget.store, group) : v;
       if (name != null && mounted) setState(() => onChanged(name));
     },
@@ -541,17 +544,9 @@ class _FormScreenState extends State<FormScreen> {
       textCapitalization: keyboard == null ? TextCapitalization.sentences : TextCapitalization.none,
       autocorrect: keyboard == null,
       inputFormatters: [LengthLimitingTextInputFormatter(most)],
-      decoration: InputDecoration(
-        // A box of its own, so it reads as somewhere to type.
-        labelText: label,
-        labelStyle: const TextStyle(color: soft, fontSize: 14, fontWeight: FontWeight.w500),
-        filled: true,
-        fillColor: raised,
-        isDense: true,
-        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
-        // Underline, so the label rises inside the box and not across its edge.
-        border: UnderlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
-      ),
+      contextMenuBuilder: fieldMenu,
+      // A box of its own, so it reads as somewhere to type.
+      decoration: field(label: label),
     ),
   );
 
@@ -645,7 +640,15 @@ class _FormScreenState extends State<FormScreen> {
                           ),
                         ),
                       ),
-                      _bare(_name, 'Name', 20),
+                      _bare(_name, 'Name', 20, focus: _nameFocus, next: _priceFocus.requestFocus),
+                      NameSuggestions(
+                        name: _name,
+                        focus: _nameFocus,
+                        onPick: (n) {
+                          _name.value = TextEditingValue(text: n, selection: TextSelection.collapsed(offset: n.length));
+                          _priceFocus.requestFocus();
+                        },
+                      ),
                       FittedBox(
                         fit: BoxFit.scaleDown,
                         child: Row(
@@ -670,7 +673,7 @@ class _FormScreenState extends State<FormScreen> {
                               ),
                             ),
                             const SizedBox(width: 8),
-                            Semantics(label: 'Price', child: IntrinsicWidth(child: _bare(_price, '0', 44, number: true, decimal: _currency != 'PKR'))),
+                            Semantics(label: 'Price', child: IntrinsicWidth(child: _bare(_price, '0', 44, number: true, decimal: _currency != 'PKR', focus: _priceFocus))),
                           ],
                         ),
                       ),
@@ -688,13 +691,9 @@ class _FormScreenState extends State<FormScreen> {
                           if (_cycle == Cycle.custom) _line('Days between', _bare(_every, '30', 14, number: true, width: 80)),
                           _line(
                             _trial && _cycle != Cycle.once ? 'Trial ends' : 'First payment',
-                            TextButton(
-                              onPressed: _pickDate,
-                              style: TextButton.styleFrom(foregroundColor: ink, padding: EdgeInsets.zero, minimumSize: const Size(48, 44)),
-                              child: Text('${shortDate(_start)} ${_start.year}', style: bold.copyWith(fontSize: 14)),
-                            ),
+                            TextTap('${shortDate(_start)} ${_start.year}', onTap: _pickDate, color: ink, padding: 0),
                           ),
-                          if (_cycle != Cycle.once) _line('Free trial', Switch(value: _trial, activeThumbColor: accent, onChanged: (v) => setState(() => _trial = v))),
+                          if (_cycle != Cycle.once) _line('Free trial', Toggle(value: _trial, onChanged: (v) => setState(() => _trial = v))),
                           _line(
                             'Bank charges',
                             Row(
@@ -704,6 +703,7 @@ class _FormScreenState extends State<FormScreen> {
                                   width: 80,
                                   child: TextField(
                                     controller: _tax,
+                                    contextMenuBuilder: fieldMenu,
                                     onChanged: (_) => _taxTyped = true,
                                     textAlign: TextAlign.end,
                                     keyboardType: const TextInputType.numberWithOptions(decimal: true),
@@ -752,11 +752,7 @@ class _FormScreenState extends State<FormScreen> {
                         ]),
                       ),
                       if (old != null)
-                        TextButton(
-                          onPressed: _delete,
-                          style: TextButton.styleFrom(foregroundColor: const Color(0xFFFFB4AB), minimumSize: const Size(48, 48)),
-                          child: const Text('Delete subscription'),
-                        ),
+                        TextTap('Delete subscription', onTap: _delete, color: danger),
                     ],
                   )),
                 ),

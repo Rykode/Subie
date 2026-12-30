@@ -15,6 +15,8 @@ const pale = Color(0xFFC4C4CA);
 const accent = Color(0xFF5EEAD4);
 const danger = Color(0xFFFFB4AB);
 const onAccent = Color(0xFF10201D);
+/// Close, but nothing wrong.
+const warm = Color(0xFFFDBA74);
 
 const font = 'Rubik';
 /// Figures all one width, for columns of amounts. Not for running text: it
@@ -34,4 +36,5 @@ final theme = ThemeData(
     onSurface: ink,
   ),
   splashFactory: InkRipple.splashFactory,
+  textSelectionTheme: const TextSelectionThemeData(cursorColor: accent, selectionColor: Color(0x555EEAD4), selectionHandleColor: accent),
 );

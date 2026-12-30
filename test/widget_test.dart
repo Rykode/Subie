@@ -2,6 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:subie/puff/puff.dart';
+import 'package:subie/ui/kit.dart';
+import 'package:subie/ui/qol.dart';
 import 'package:subie/data/backup.dart';
 import 'package:subie/data/links.dart';
 import 'package:subie/data/logos.dart';
@@ -78,7 +81,7 @@ void main() {
     await tester.tap(find.bySemanticsLabel('Reminders'));
     await tester.pumpAndSettle();
     expect(find.textContaining('a charges 12 Jan'), findsWidgets);
-    await tester.tap(find.byType(Switch));
+    await tester.tap(find.byType(Toggle));
     await tester.pumpAndSettle();
     expect(find.text('Notifications are off'), findsOneWidget);
     expect(store.remindersOn, isFalse);
@@ -193,7 +196,7 @@ void main() {
     await tester.tap(find.bySemanticsLabel('Rate for USD, Rs 280'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), '300');
-    await tester.tap(find.widgetWithText(TextButton, 'Save'));
+    await tester.tap(find.descendant(of: find.byType(PuffDialog), matching: find.text('Save')));
     await tester.pumpAndSettle();
     expect(store.rates['USD'], 300);
     expect(tester.takeException(), isNull);
@@ -331,7 +334,7 @@ void main() {
       await tester.tap(find.bySemanticsLabel(chip));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), text);
-      await tester.tap(find.widgetWithText(TextButton, 'Save'));
+      await tester.tap(find.descendant(of: find.byType(PuffDialog), matching: find.text('Save')));
       await tester.pumpAndSettle();
     }
 
@@ -339,7 +342,7 @@ void main() {
     expect(store.groups(Group.list), ['Personal', 'Work', 'Family']);
     await name('New list', 'family');
     expect(find.text('You already have that one.'), findsOneWidget);
-    await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+    await tester.tap(find.descendant(of: find.byType(PuffDialog), matching: find.text('Cancel')));
     await tester.pumpAndSettle();
 
     await name('Edit list Personal', 'Home');
@@ -350,7 +353,7 @@ void main() {
     await tester.tap(find.bySemanticsLabel('Edit list Home'));
     await tester.pumpAndSettle();
     expect(find.text('If deleted, its subscription moves to Work.'), findsOneWidget);
-    await tester.tap(find.widgetWithText(TextButton, 'Delete'));
+    await tester.tap(find.descendant(of: find.byType(PuffDialog), matching: find.text('Delete')));
     await tester.pumpAndSettle();
     expect(store.items.single.list, 'Work');
     expect(store.groups(Group.list), ['Work', 'Family']);
@@ -368,12 +371,12 @@ void main() {
     await tester.enterText(find.byType(TextField).at(0), 'Netflix');
     await tester.enterText(find.byType(TextField).at(1), '900');
     await tester.pumpAndSettle();
-    await tester.tap(find.byType(DropdownButton<String>).last);
+    await tester.tap(find.byType(MenuValue<String>).last);
     await tester.pumpAndSettle();
     await tester.tap(find.text('+ New').last);
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).last, 'Gym');
-    await tester.tap(find.widgetWithText(TextButton, 'Save'));
+    await tester.tap(find.descendant(of: find.byType(PuffDialog), matching: find.text('Save')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
@@ -458,7 +461,7 @@ void main() {
       await tester.enterText(find.byType(TextField).at(1), to);
       await tester.tap(find.text('Save'));
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(TextButton, answer));
+      await tester.tap(find.descendant(of: find.byType(PuffDialog), matching: find.text(answer)));
       await tester.pumpAndSettle();
     }
 
@@ -574,7 +577,7 @@ void main() {
     await tester.tap(find.bySemanticsLabel('Settings'));
     await tester.pumpAndSettle();
     final toggle = find.ancestor(of: find.text('Lock with fingerprint'), matching: find.byType(MergeSemantics));
-    final button = find.descendant(of: toggle.first, matching: find.byType(Switch));
+    final button = find.descendant(of: toggle.first, matching: find.byType(Toggle));
     answer = 'no';
     await tester.tap(button);
     await tester.pumpAndSettle();
@@ -1370,8 +1373,10 @@ void main() {
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
     expect(store.items.single.amount, 1100);
-    expect(find.text('All subscriptions'), findsOneWidget);
+    expect(find.textContaining('All subscriptions'), findsOneWidget);
 
+    await tester.ensureVisible(find.text('Monthly · today'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Monthly · today'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Active'));
@@ -1573,5 +1578,182 @@ void main() {
     final was = sub('a', DateTime(2027, 1, 5)).pay(DateTime(2027, 3, 5));
     final now = Subscription.fromJson({...was.toJson(), 'first': DateTime(2027, 1, 12).toIso8601String()}).rescheduled(today, billing: false, corrected: true);
     expect(now.payments.single.charge, DateTime(2027, 2, 12));
+  });
+
+  test('a charge within the week is counted down, a later one dated', () {
+    final today = DateTime(2027, 1, 12);
+    expect(rowNote(sub('a', today), today), 'Monthly · today');
+    expect(rowNote(sub('a', DateTime(2027, 1, 13)), today), 'Monthly · tomorrow');
+    expect(rowNote(sub('a', DateTime(2027, 1, 18)), today), 'Monthly · in 6 days');
+    expect(rowNote(sub('a', DateTime(2027, 1, 19)), today), 'Monthly · 19 Jan');
+    expect(chargesSoon(sub('a', DateTime(2027, 1, 18)), today), isTrue);
+    expect(chargesSoon(sub('a', DateTime(2027, 1, 19)), today), isFalse);
+    expect(chargesSoon(sub('a', today).pay(today), today), isFalse);
+  });
+
+  test('names are offered by how they or their words begin', () {
+    expect(suggestions('n'), isEmpty);
+    expect(suggestions('net'), ['Netflix']);
+    expect(suggestions('prem'), ['YouTube Premium', 'Telegram Premium', 'LinkedIn Premium', 'X Premium']);
+    expect(suggestions('Netflix'), isEmpty);
+  });
+
+  test('the list is ordered by date, monthly cost or name, and remembered', () async {
+    SharedPreferences.setMockInitialValues({});
+    final store = Store(await SharedPreferences.getInstance(), clock: () => DateTime(2027, 1, 12));
+    await store.save(sub('b', DateTime(2027, 1, 13), amount: 200));
+    await store.save(sub('a', DateTime(2027, 1, 20), amount: 100));
+    // Rs 1,200 a year is Rs 100 a month, level with a and below b.
+    await store.save(sub('d', DateTime(2027, 1, 25), amount: 1200, cycle: Cycle.yearly));
+    await store.save(sub('c', DateTime(2027, 1, 30), amount: 300));
+    List<String> names() => [for (final s in store.listed()) s.name];
+    expect(names(), ['b', 'a', 'd', 'c']);
+    await store.setSort('price');
+    expect(names().take(2), ['c', 'b']);
+    await store.setSort('name');
+    expect(names(), ['a', 'b', 'c', 'd']);
+    await store.setSort('nonsense');
+    expect(store.sort, 'name');
+  });
+
+  testWidgets('a month is picked, paid days are ticked and the progress said', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    SharedPreferences.setMockInitialValues({'introSeen': true});
+    final store = Store(await SharedPreferences.getInstance(), clock: () => DateTime(2027, 1, 12));
+    await store.save(sub('a', DateTime(2027, 1, 5)));
+    await store.save(sub('b', DateTime(2027, 1, 20), amount: 300));
+    await tester.pumpWidget(SubieApp(store: store));
+    await tester.pumpAndSettle();
+    expect(find.text('Rs\u00a0100 of Rs\u00a0400 paid'), findsOneWidget);
+    expect(find.bySemanticsLabel('5 January, a, paid'), findsOneWidget);
+    expect(find.bySemanticsLabel('20 January, b'), findsOneWidget);
+    await tester.tap(find.text('January 2027'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel('Next year'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Jun'));
+    await tester.pumpAndSettle();
+    expect(find.text('June 2028'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a suggested name fills the form and moves to the price', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    SharedPreferences.setMockInitialValues({'introSeen': true});
+    final store = Store(await SharedPreferences.getInstance(), clock: () => DateTime(2027, 1, 12));
+    await tester.pumpWidget(SubieApp(store: store));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Add subscription'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(TextField).at(0));
+    await tester.enterText(find.byType(TextField).at(0), 'spo');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Spotify'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(find.byType(TextField).at(0)).controller!.text, 'Spotify');
+    expect(tester.widget<TextField>(find.byType(TextField).at(1)).focusNode!.hasFocus, isTrue);
+  });
+
+  testWidgets('a date is picked from the month and a time from the wheels', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    SharedPreferences.setMockInitialValues({'introSeen': true});
+    final store = Store(await SharedPreferences.getInstance(), clock: () => DateTime(2027, 1, 12));
+    await tester.pumpWidget(SubieApp(store: store));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Add subscription'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('12 Jan 2027'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('12 Jan 2027'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel('Next month'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel('3 February 2027'));
+    await tester.pumpAndSettle();
+    expect(find.text('3 Feb 2027'), findsOneWidget);
+    expect(find.byType(DateDialog), findsNothing);
+
+    final context = tester.element(find.text('3 Feb 2027'));
+    int? picked;
+    showPuffDialog<int>(context, (_) => const TimeDialog(minute: 9 * 60)).then((v) => picked = v);
+    await tester.pumpAndSettle();
+    await tester.drag(find.byType(ListWheelScrollView).first, const Offset(0, -48));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('PM'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Set'));
+    await tester.pumpAndSettle();
+    expect(picked, 22 * 60);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('suggestions work with motion off, and the price stays in sight on a short phone', (tester) async {
+    tester.view.physicalSize = const Size(360, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    SharedPreferences.setMockInitialValues({'introSeen': true});
+    final store = Store(await SharedPreferences.getInstance(), clock: () => DateTime(2027, 1, 12));
+    await tester.pumpWidget(SubieApp(store: store));
+    await tester.pumpAndSettle();
+    for (final still in [true, false]) {
+      tester.platformDispatcher.accessibilityFeaturesTestValue = FakeAccessibilityFeatures(disableAnimations: still);
+      await tester.tap(find.text('Add subscription'));
+      await tester.pumpAndSettle();
+      tester.view.viewInsets = const FakeViewPadding(bottom: 280);
+      await tester.tap(find.byType(TextField).at(0));
+      await tester.enterText(find.byType(TextField).at(0), 'pre');
+      await tester.pumpAndSettle();
+      await tester.testTextInput.receiveAction(TextInputAction.next);
+      // Frame by frame, as a phone does, then past the wait.
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      final price = find.byWidgetPredicate((w) => w is TextField && w.decoration?.hintText == '0' && w.focusNode != null);
+      expect(tester.getTopLeft(price).dy, greaterThanOrEqualTo(52), reason: 'motion off: $still');
+      tester.view.viewInsets = FakeViewPadding.zero;
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Discard'));
+      await tester.pumpAndSettle();
+    }
+  });
+
+  testWidgets('a slow drag works the switch, and a long menu opens at its choice', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    var on = false;
+    var picked = 0;
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: Center(child: StatefulBuilder(
+      builder: (context, set) => Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Toggle(value: on, onChanged: (v) => set(() => on = v)),
+          MenuValue<int>(value: 18, options: {for (var i = 1; i <= 20; i++) i: '$i people'}, onPick: (v) => picked = v),
+        ],
+      ),
+    )))));
+    await tester.timedDrag(find.byType(Toggle), const Offset(45, 0), const Duration(milliseconds: 800));
+    await tester.pumpAndSettle();
+    expect(on, isTrue);
+    await tester.timedDrag(find.byType(Toggle), const Offset(-45, 0), const Duration(milliseconds: 800));
+    await tester.pumpAndSettle();
+    expect(on, isFalse);
+    await tester.tap(find.text('18 people'));
+    await tester.pumpAndSettle();
+    expect(find.text('18 people').last.hitTestable(), findsOneWidget);
+    tester.view.physicalSize = const Size(844, 390);
+    await tester.pumpAndSettle();
+    expect(find.text('17 people'), findsNothing);
+    expect(picked, 0);
+    expect(tester.takeException(), isNull);
   });
 }

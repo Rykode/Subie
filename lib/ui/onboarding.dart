@@ -9,6 +9,7 @@ import 'controls.dart';
 import 'glyph.dart';
 import 'parts.dart';
 import 'service_icon.dart';
+import 'kit.dart';
 import 'theme.dart';
 
 class Onboarding extends StatefulWidget {
@@ -125,11 +126,7 @@ class _OnboardingState extends State<Onboarding> {
             height: 56,
             child: Align(
               alignment: Alignment.centerRight,
-              child: TextButton(
-                onPressed: _done,
-                style: TextButton.styleFrom(foregroundColor: soft, minimumSize: const Size(64, 48)),
-                child: const Text('Skip'),
-              ),
+              child: TextTap('Skip', onTap: _done, color: soft),
             ),
           ),
           Expanded(

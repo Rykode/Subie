@@ -9,6 +9,7 @@ import '../data/subscription.dart';
 import '../puff/puff.dart';
 import 'controls.dart';
 import 'parts.dart';
+import 'kit.dart';
 import 'theme.dart';
 
 class CurrencyControls extends StatefulWidget {
@@ -96,32 +97,23 @@ class _RateDialogState extends State<_RateDialog> {
     setState(() => _problem = 'Enter a rate above 0, or tap Use online.');
   }
 
-  // Each part follows the box in.
-  Widget _part(int i, Widget child) =>
-      Reveal(index: i, time: const Duration(milliseconds: 200), step: 13, rise: 8, scale: 1, child: child);
-
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    scrollable: true,
-    title: _part(0, Text('Rupees for 1 ${widget.code}')),
-    content: _part(
-      1,
-      TextField(
-        controller: _rate,
-        autofocus: true,
-        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-        inputFormatters: [decimalInput],
-        decoration: InputDecoration(hintText: 'What your bank charges', errorText: _problem, errorMaxLines: 3),
-        onSubmitted: (_) => _save(),
-      ),
+  Widget build(BuildContext context) => PuffDialog(
+    title: 'Rupees for 1 ${widget.code}',
+    content: TextField(
+      controller: _rate,
+      autofocus: true,
+      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+      inputFormatters: [decimalInput],
+      style: bold.copyWith(fontSize: 16, color: ink),
+      contextMenuBuilder: fieldMenu,
+      decoration: field(hint: 'What your bank charges', error: _problem),
+      onSubmitted: (_) => _save(),
     ),
     actions: [
-      _part(2, TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel'))),
-      _part(2, TextButton(onPressed: () => _close(null), child: const Text('Use online'))),
-      _part(
-        2,
-        TextButton(onPressed: _save, child: const Text('Save')),
-      ),
+      ('Cancel', () => Navigator.pop(context), Kind.plain),
+      ('Use online', () => _close(null), Kind.plain),
+      ('Save', _save, Kind.main),
     ],
   );
 }

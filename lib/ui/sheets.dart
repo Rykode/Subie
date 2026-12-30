@@ -4,6 +4,7 @@ library;
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../data/links.dart';
 import '../data/plan.dart';
@@ -16,6 +17,7 @@ import 'form_screen.dart';
 import 'glyph.dart';
 import 'parts.dart';
 import 'service_icon.dart';
+import 'kit.dart';
 import 'theme.dart';
 
 class DaySheet extends StatelessWidget {
@@ -95,13 +97,12 @@ class SubSheet extends StatelessWidget {
   Future<void> _forgetPrices(BuildContext context, String id) async {
     final sure = await showPuffDialog<bool>(
       context,
-      (context) => AlertDialog(
-        scrollable: true,
-        title: dialogPart(0, const Text('Clear price history?')),
-        content: dialogPart(1, const Text('Past charges will count at the price it has now. Charges you marked paid keep what you paid.')),
+      (context) => PuffDialog(
+        title: 'Clear price history?',
+        content: const Text('Past charges will count at the price it has now. Charges you marked paid keep what you paid.'),
         actions: [
-          dialogPart(2, TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel'))),
-          dialogPart(2, TextButton(onPressed: () => Navigator.pop(context, true), style: TextButton.styleFrom(foregroundColor: danger), child: const Text('Clear'))),
+          ('Cancel', () => Navigator.pop(context), Kind.plain),
+          ('Clear', () => Navigator.pop(context, true), Kind.danger),
         ],
       ),
     );
@@ -280,11 +281,7 @@ class SubSheet extends StatelessWidget {
                 for (final p in s.earlier.reversed) ('Until ${shortDate(p.until)} ${p.until.year}', '${money(p.amount, p.currency)}${p.people > 1 ? ' ÷ ${p.people}' : ''}${p.cycle == null ? '' : ' ${_often(p.cycle!, p.everyDays)}'}'),
               ]),
             if (s.pricedDifferently)
-              TextButton(
-                onPressed: () => _forgetPrices(context, s.id),
-                style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
-                child: const Text('Clear price history'),
-              ),
+              TextTap('Clear price history', onTap: () => _forgetPrices(context, s.id)),
             _group(context, [
               ('Category', s.category),
               ('Pay with', s.payWith),
@@ -306,7 +303,10 @@ class SubSheet extends StatelessWidget {
               if (next != null)
                 s.isPaid(next)
                     ? ('Mark as not paid', () => store.markUnpaid(s.id, next), ink)
-                    : ('Mark ${shortDate(next)} as paid', () => store.markPaid(s.id, next), ink),
+                    : ('Mark ${shortDate(next)} as paid', () {
+                        HapticFeedback.mediumImpact();
+                        store.markPaid(s.id, next);
+                      }, ink),
               if (webLink(s.cancelUrl) case final link?) ('Cancel on ${siteName(link)}', () => openOrCopy(context, link), danger),
               ('Duplicate', () => openForm(context, store, copy: s), ink),
               if (s.cancelled != null || s.cycle != Cycle.once)

@@ -15,6 +15,7 @@ import 'groups.dart';
 import 'lock.dart';
 import 'onboarding.dart';
 import 'parts.dart';
+import 'kit.dart';
 import 'theme.dart';
 
 class SettingsScreen extends StatelessWidget {
@@ -48,11 +49,18 @@ class SettingsScreen extends StatelessWidget {
 
   /// Proved both ways: whoever turns it off has to be able to open it.
   Future<void> _lock(BuildContext context, bool on) async {
-    final messenger = ScaffoldMessenger.of(context);
     final answer = await unlock();
     if (answer == Unlock.no) return;
     if (on && answer == Unlock.none) {
-      messenger.showSnackBar(const SnackBar(content: Text('Set a screen lock on your phone first.')));
+      if (!context.mounted) return;
+      await showPuffDialog<void>(
+        context,
+        (context) => PuffDialog(
+          title: 'No screen lock',
+          content: const Text('Set a screen lock on your phone first.'),
+          actions: [('OK', () => Navigator.pop(context), Kind.main)],
+        ),
+      );
       return;
     }
     await store.setLock(on);
@@ -140,7 +148,7 @@ class SettingsScreen extends StatelessWidget {
                     ),
                     const Text('Added to new foreign-currency prices. Your bank statement shows what it takes.', style: dim),
                     MergeSemantics(
-                      child: SettingLine('Ask if I still use them', Switch(value: store.askUse, activeThumbColor: accent, onChanged: store.setAskUse)),
+                      child: SettingLine('Ask if I still use them', Toggle(value: store.askUse, onChanged: store.setAskUse)),
                     ),
                     const Text('Every 3 months, and before a yearly renewal.', style: dim),
                   ]),
@@ -148,13 +156,13 @@ class SettingsScreen extends StatelessWidget {
                   _group(3, 'Currencies', [CurrencyControls(store: store)]),
                   _group(4, 'App logos', [
                     MergeSemantics(
-                      child: SettingLine('Find logos online', Switch(value: store.findLogos, activeThumbColor: accent, onChanged: store.setFindLogos)),
+                      child: SettingLine('Find logos online', Toggle(value: store.findLogos, onChanged: store.setFindLogos)),
                     ),
                     const Text("The name you type is sent to Apple's App Store search.", style: dim),
                   ]),
                   _group(5, 'Privacy', [
                     MergeSemantics(
-                      child: SettingLine('Lock with fingerprint', Switch(value: store.lockOn, activeThumbColor: accent, onChanged: (v) => _lock(context, v))),
+                      child: SettingLine('Lock with fingerprint', Toggle(value: store.lockOn, onChanged: (v) => _lock(context, v))),
                     ),
                     const Text("Asks for your fingerprint or the phone's PIN when you open Subie.", style: dim),
                   ]),

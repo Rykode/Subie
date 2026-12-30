@@ -10,6 +10,7 @@ import '../data/subscription.dart';
 import '../puff/puff.dart';
 import 'currency_controls.dart';
 import 'parts.dart';
+import 'kit.dart';
 import 'theme.dart';
 
 const _good = Color(0xFF86EFAC);
@@ -88,11 +89,11 @@ class UseCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = store.toAsk;
-    return AnimatedSize(
-      duration: Puff.off(context) ? Duration.zero : const Duration(milliseconds: 267),
-      curve: Puff.expo,
-      alignment: Alignment.topCenter,
-      child: s == null
+    Widget sized(Widget child) => Puff.off(context)
+        ? child
+        : AnimatedSize(duration: const Duration(milliseconds: 267), curve: Puff.expo, alignment: Alignment.topCenter, child: child);
+    return sized(
+      s == null
           ? const SizedBox(width: double.infinity)
           : Reveal(
               key: ValueKey('ask ${s.id}'),
@@ -250,11 +251,7 @@ class _PaymentHistoryState extends State<PaymentHistory> {
               ),
             ),
           if (all.length > _few)
-            TextButton(
-              onPressed: () => setState(() => _all = !_all),
-              style: TextButton.styleFrom(minimumSize: const Size(48, 44)),
-              child: Text(_all ? 'Show fewer' : 'Show all'),
-            ),
+            TextTap(_all ? 'Show fewer' : 'Show all', onTap: () => setState(() => _all = !_all)),
         ],
       ),
     );
@@ -288,24 +285,22 @@ class _NumberDialogState extends State<NumberDialog> {
   void _save() => Navigator.pop<num>(context, num.tryParse(_text.text) ?? 0);
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    scrollable: true,
-    title: dialogPart(0, Text(widget.title)),
-    content: dialogPart(
-      1,
-      TextField(
-        controller: _text,
-        autofocus: true,
-        keyboardType: TextInputType.numberWithOptions(decimal: widget.decimal),
-        // The one decimal number asked for this way is a percentage.
-        inputFormatters: [widget.decimal ? percentInput : wholeInput],
-        decoration: InputDecoration(prefixText: widget.prefix, suffixText: widget.suffix, hintText: widget.hint),
-        onSubmitted: (_) => _save(),
-      ),
+  Widget build(BuildContext context) => PuffDialog(
+    title: widget.title,
+    content: TextField(
+      controller: _text,
+      autofocus: true,
+      keyboardType: TextInputType.numberWithOptions(decimal: widget.decimal),
+      // The one decimal number asked for this way is a percentage.
+      inputFormatters: [widget.decimal ? percentInput : wholeInput],
+      style: bold.copyWith(fontSize: 16, color: ink),
+      contextMenuBuilder: fieldMenu,
+      decoration: field(prefix: widget.prefix, suffix: widget.suffix, hint: widget.hint),
+      onSubmitted: (_) => _save(),
     ),
     actions: [
-      dialogPart(2, TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel'))),
-      dialogPart(2, TextButton(onPressed: _save, child: const Text('Save'))),
+      ('Cancel', () => Navigator.pop(context), Kind.plain),
+      ('Save', _save, Kind.main),
     ],
   );
 }

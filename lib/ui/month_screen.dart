@@ -2,6 +2,7 @@
 library;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../data/store.dart';
 import '../data/subscription.dart';
@@ -12,10 +13,12 @@ import 'form_screen.dart';
 import 'glyph.dart';
 import 'lock.dart';
 import 'parts.dart';
+import 'qol.dart';
 import 'service_icon.dart';
 import 'settings_screen.dart';
 import 'sheets.dart';
 import 'swipe.dart';
+import 'kit.dart';
 import 'theme.dart';
 import 'toast.dart';
 
@@ -75,11 +78,32 @@ class _MonthScreenState extends State<MonthScreen> with WidgetsBindingObserver {
     });
   }
 
-  void _go(int by) => setState(() {
-    _direction = by.sign;
-    _seen.removeWhere((id) => id is DateTime || id is (DateTime, int));
-    _month = DateTime(_month.year, _month.month + by);
-  });
+  void _go(int by) {
+    if (by != 0) HapticFeedback.selectionClick();
+    setState(() {
+      _direction = by.sign;
+      _seen.removeWhere((id) => id is DateTime || id is (DateTime, int));
+      _month = DateTime(_month.year, _month.month + by);
+    });
+  }
+
+  int _monthsTo(DateTime to) => (to.year - _month.year) * 12 + to.month - _month.month;
+
+  Future<void> _jump() async {
+    final to = await showPuffDialog<DateTime>(context, (_) => MonthPicker(shown: _month, now: store.today));
+    if (to != null && mounted) _go(_monthsTo(to));
+  }
+
+  Future<void> _sortBy(BuildContext anchor) async {
+    final by = await pickFrom<String>(anchor, Store.sorts, current: store.sort);
+    if (by == null || !mounted || by == store.sort) return;
+    // The rows arrive again, one after another, in their new places.
+    _settled = false;
+    _seen.removeWhere((id) => id is (String, String));
+    // The list is rebuilt when the choice has been written.
+    await store.setSort(by);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _settled = true);
+  }
 
   /// What was tapped while locked is done once it opens.
   void _waiting() {
@@ -98,7 +122,7 @@ class _MonthScreenState extends State<MonthScreen> with WidgetsBindingObserver {
       // A half-filled form stays where it is.
       Navigator.popUntil(context, (route) => route.isFirst || route.settings.name == 'form');
       _done();
-      _go((store.today.year - _month.year) * 12 + store.today.month - _month.month);
+      _go(_monthsTo(store.today));
     }
   }
 
@@ -156,11 +180,7 @@ class _MonthScreenState extends State<MonthScreen> with WidgetsBindingObserver {
         IconTap(Glyph.close, 'Stop selecting', _done),
         const SizedBox(width: 8),
         Expanded(child: Text('${_picked.length} selected', style: bold.copyWith(fontSize: 16))),
-        TextButton(
-          onPressed: () => setState(() => _picked.addAll([for (final s in all) s.id])),
-          style: TextButton.styleFrom(minimumSize: const Size(48, 44)),
-          child: const Text('Select all'),
-        ),
+        TextTap('Select all', onTap: () => setState(() => _picked.addAll([for (final s in all) s.id]))),
       ],
     ),
   );
@@ -219,7 +239,7 @@ class _MonthScreenState extends State<MonthScreen> with WidgetsBindingObserver {
       child: ListenableBuilder(
         listenable: store,
         builder: (context, _) {
-          final all = store.upcoming();
+          final all = store.listed();
           // Gone, or filtered away: no longer picked.
           _picked.retainAll({for (final s in all) s.id});
           final picking = _picked.isNotEmpty;
@@ -271,27 +291,61 @@ class _MonthScreenState extends State<MonthScreen> with WidgetsBindingObserver {
                         if (!picking) UseCard(store: store, onNo: (id) => _sheet((_) => SubSheet(store: store, id: id))),
                         if (all.isNotEmpty) ...[
                           const SizedBox(height: 24),
-                          Row(
-                            crossAxisAlignment: CrossAxisAlignment.baseline,
-                            textBaseline: TextBaseline.alphabetic,
-                            children: [
-                              Expanded(child: Text('All subscriptions', style: bold.copyWith(fontSize: 16))),
-                              Text('${all.length}', style: dim.copyWith(fontSize: 13, fontWeight: FontWeight.w500)),
-                            ],
+                          // The order goes under the title when large text leaves no room.
+                          SizedBox(
+                            width: double.infinity,
+                            child: Wrap(
+                              alignment: WrapAlignment.spaceBetween,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              spacing: 8,
+                              children: [
+                                // Its own words to a screen reader, apart from the button.
+                                Semantics(
+                                  container: true,
+                                  header: true,
+                                  child: Text.rich(
+                                    TextSpan(children: [
+                                      TextSpan(text: 'All subscriptions', style: bold.copyWith(fontSize: 16)),
+                                      TextSpan(text: '  ${all.length}', style: dim.copyWith(fontSize: 13, fontWeight: FontWeight.w500)),
+                                    ]),
+                                  ),
+                                ),
+                                Builder(
+                                  builder: (anchor) => Press(
+                                    onTap: () => _sortBy(anchor),
+                                    label: 'Sort by ${Store.sorts[store.sort]}',
+                                    radius: 12,
+                                    child: ExcludeSemantics(
+                                      child: ConstrainedBox(
+                                        constraints: const BoxConstraints(minHeight: 44),
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Flexible(child: Text(Store.sorts[store.sort]!, style: dim.copyWith(fontSize: 13))),
+                                            const SizedBox(width: 4),
+                                            const Glyph(Glyph.upDown, size: 14),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
-                          const SizedBox(height: 12),
+                          const SizedBox(height: 4),
                           for (var i = 0; i < all.length; i++)
                             Reveal(
-                              key: ValueKey(all[i].id),
-                              id: all[i].id,
+                              key: ValueKey((store.sort, all[i].id)),
+                              id: (store.sort, all[i].id),
                               seen: _seen,
                               index: _settled ? 0 : i,
                               rise: _settled ? Puff.scrollRise : Puff.rise,
                               child: picking
-                                  ? SubRow(all[i], rates: store.rates, note: rowNote(all[i], store.today), picked: _picked.contains(all[i].id), onTap: () => _pick(all[i].id))
+                                  ? SubRow(all[i], rates: store.rates, note: rowNote(all[i], store.today), picked: _picked.contains(all[i].id), soon: chargesSoon(all[i], store.today), onTap: () => _pick(all[i].id))
                                   : SwipeRow(
                                       actions: _actions(all[i]),
-                                      child: SubRow(all[i], rates: store.rates, note: rowNote(all[i], store.today), onTap: () => _open(all[i]), onLongPress: () => _pick(all[i].id)),
+                                      child: SubRow(all[i], rates: store.rates, note: rowNote(all[i], store.today), soon: chargesSoon(all[i], store.today), onTap: () => _open(all[i]), onLongPress: () => _pick(all[i].id)),
                                     ),
                             ),
                         ],
@@ -347,7 +401,7 @@ class _MonthScreenState extends State<MonthScreen> with WidgetsBindingObserver {
       label: 'Choose a list',
       radius: 12,
       onTap: () async {
-        final v = await pickFrom<String>(anchor, {'': 'All lists', for (final l in store.groups(Group.list)) l: l});
+        final v = await pickFrom<String>(anchor, {'': 'All lists', for (final l in store.groups(Group.list)) l: l}, current: store.list ?? '');
         if (v != null) store.list = v.isEmpty ? null : v;
       },
       child: SizedBox(
@@ -396,10 +450,21 @@ class _MonthScreenState extends State<MonthScreen> with WidgetsBindingObserver {
               const SizedBox(width: 8),
               SizedBox(
                 width: 150,
-                child: Text(
-                  '${months[_month.month - 1]} ${_month.year}',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(color: soft, fontSize: 16, fontWeight: FontWeight.w500),
+                child: Press(
+                  onTap: _jump,
+                  label: '${months[_month.month - 1]} ${_month.year}, choose a month',
+                  radius: 12,
+                  child: ExcludeSemantics(
+                    child: SizedBox(
+                      height: 44,
+                      child: Center(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text('${months[_month.month - 1]} ${_month.year}', style: const TextStyle(color: soft, fontSize: 16, fontWeight: FontWeight.w500)),
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
               ),
               const SizedBox(width: 8),
@@ -437,6 +502,9 @@ class _MonthScreenState extends State<MonthScreen> with WidgetsBindingObserver {
               padding: const EdgeInsets.only(top: 8),
               child: Text('${rupees(store.dueSoon())} due in the next 7\u00a0days', textAlign: TextAlign.center, style: const TextStyle(color: soft, fontSize: 13, fontWeight: FontWeight.w500)),
             ),
+          // Under a budget the bar is already there, so nothing paid yet is not worth a line.
+          if (current && !unknown && !empty && (store.budget == 0 || store.monthTotal(_month) > store.leftToPay(_month)))
+            PaidLine(paid: (store.monthTotal(_month) - store.leftToPay(_month)).clamp(0, store.monthTotal(_month)), total: store.monthTotal(_month), bar: store.budget == 0),
           if (store.budget > 0) BudgetLine(spent: spend, budget: store.budget, allLists: store.list != null),
         ],
       ),
@@ -547,10 +615,13 @@ class _Day extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isToday = date == today;
+    // Gone by, or marked: there is nothing more to do about it.
+    final done = subs.isNotEmpty && (date.isBefore(today) || subs.every((s) => s.isPaid(date)));
     final label = [
       '${date.day} ${months[date.month - 1]}',
       if (isToday) 'today',
       if (subs.isNotEmpty) subs.map((s) => s.name).join(' and '),
+      if (done) 'paid',
     ].join(', ');
     return Press(
       onTap: onTap,
@@ -584,9 +655,15 @@ class _Day extends StatelessWidget {
                   rise: 14,
                   scale: .6,
                   turn: -.6,
-                  child: Transform.rotate(angle: _turns[order % _turns.length], child: _sticker()),
+                  child: Opacity(opacity: done ? .4 : 1, child: Transform.rotate(angle: _turns[order % _turns.length], child: _sticker())),
                 ),
               ),
+              if (done)
+                const Positioned(
+                  left: -4,
+                  top: -4,
+                  child: CircleAvatar(radius: 8, backgroundColor: accent, child: Glyph(Glyph.check, size: 12, color: onAccent)),
+                ),
               if (subs.length > 2)
                 Positioned(
                   right: -4,
@@ -708,20 +785,13 @@ class _SearchState extends State<_Search> {
             autofocus: true,
             onChanged: (v) => setState(() => _query = v),
             style: bold.copyWith(fontSize: 14),
-            decoration: InputDecoration(
-              hintText: 'Name',
-              prefixIcon: const Center(widthFactor: 1, heightFactor: 1, child: Glyph(Glyph.search, size: 20, color: soft)),
-              prefixIconConstraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-              filled: true,
-              fillColor: raised,
-              contentPadding: const EdgeInsets.symmetric(vertical: 16),
-              border: UnderlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
-            ),
+            contextMenuBuilder: fieldMenu,
+            decoration: field(hint: 'Name', icon: const Center(widthFactor: 1, heightFactor: 1, child: Glyph(Glyph.search, size: 20, color: soft))),
           ),
           const SizedBox(height: 12),
           if (found.isEmpty) const Text('No subscriptions match', style: dim),
           for (final s in found)
-            SubRow(s, rates: widget.store.rates, note: rowNote(s, widget.store.today), onTap: () => widget.onOpen(s)),
+            SubRow(s, rates: widget.store.rates, note: rowNote(s, widget.store.today), soon: chargesSoon(s, widget.store.today), onTap: () => widget.onOpen(s)),
         ],
       ),
     );
