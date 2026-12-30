@@ -1,4 +1,4 @@
-/// "Back up" and "Restore" in Settings.
+/// Backing up, restoring and moving tables in and out, in Settings.
 library;
 
 import 'dart:async';
@@ -7,11 +7,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../data/backup.dart';
+import '../data/import.dart';
 import '../data/store.dart';
 import '../data/subscription.dart';
 import '../puff/puff.dart';
 import 'lock.dart';
 import 'parts.dart';
+import 'service_icon.dart';
 import 'kit.dart';
 import 'theme.dart';
 import 'toast.dart';
@@ -31,6 +33,18 @@ class _BackupControlsState extends State<BackupControls> {
 
   /// What was there before the last Replace, while this screen is open.
   Backup? _before;
+
+  /// The ones the last import added, while this screen is open.
+  Set<String>? _added;
+  var _newGroups = <(Group, String)>[];
+
+  /// Enough to see a wrong date or billing before saying yes.
+  String _line(Subscription s) {
+    final often = switch (s.cycle) { Cycle.monthly => 'monthly', Cycle.yearly => 'yearly', Cycle.once => 'once', Cycle.custom => 'every ${s.everyDays} days' };
+    final next = s.next(store.today) ?? s.first;
+    final when = s.cancelled != null ? 'cancelled' : s.paused ? 'paused' : '${shortDate(next)} ${next.year}';
+    return '${s.name}: ${money(s.amount, s.currency)} $often, $when';
+  }
 
   Store get store => widget.store;
 
@@ -151,7 +165,71 @@ class _BackupControlsState extends State<BackupControls> {
     // What was deleted before belongs to the list as it was.
     clearUndo();
     _before = before;
+    _added = null;
     return 'Restored ${_count(found.items.length)}.';
+  }
+
+  Future<String?> _import() async {
+    steppingOut = true;
+    final text = await openFile();
+    steppingOut = false;
+    if (text == null) return null;
+    final found = readCsv(
+      text,
+      today: store.today,
+      icon: iconFor,
+      have: store.items,
+      reminders: store.defaultReminders,
+      bankTax: store.bankTax,
+      payWith: store.defaultPay,
+      lists: store.groups(Group.list),
+      categories: store.groups(Group.category),
+    );
+    if (!mounted) return null;
+    final left = found.skipped.length;
+    // A long list of reasons would push the buttons off the screen.
+    final why = [...found.skipped.take(5), if (left > 5) 'and ${left - 5} more'].join('\n');
+    if (found.items.isEmpty) return 'Nothing added.\n$why';
+    final n = found.items.length;
+    final names = [
+      for (final s in found.items.take(8)) _line(s),
+      if (n > 8) 'and ${n - 8} more',
+    ].join('\n');
+    final about = [
+      names,
+      if (left > 0) 'Left out:\n$why',
+      if (found.unread.isNotEmpty) 'Columns not read: ${found.unread.take(6).join(', ')}',
+    ].join('\n\n');
+    final sure = await showPuffDialog<bool>(
+      context,
+      (context) => PuffDialog(
+        title: 'Add ${_count(n)}?',
+        content: Text(about),
+        actions: [
+          ('Cancel', () => Navigator.pop(context), Kind.plain),
+          ('Add', () => Navigator.pop(context, true), Kind.main),
+        ],
+      ),
+    );
+    if (sure != true) return null;
+    final groups = {for (final g in Group.values) g: store.groups(g).toSet()};
+    await store.restore((items: found.items, settings: const {}), replace: false);
+    // A delete still waiting to be undone would now bring back a second copy.
+    clearUndo();
+    _newGroups = [for (final g in Group.values) for (final name in store.groups(g)) if (!groups[g]!.contains(name)) (g, name)];
+    _added = {for (final s in found.items) s.id};
+    _before = null;
+    unawaited(store.refreshRates(ifStale: true));
+    return 'Added ${_count(n)}.${left == 0 ? '' : ' Left out $left.'}';
+  }
+
+  Future<String?> _undoImport() async {
+    await store.removeAll(_added!);
+    for (final (g, name) in _newGroups) {
+      if (store.countIn(g, name) == 0) await store.removeGroup(g, name);
+    }
+    _added = null;
+    return 'Removed the imported ones.';
   }
 
   Future<String?> _undo() async {
@@ -165,9 +243,9 @@ class _BackupControlsState extends State<BackupControls> {
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       const SizedBox(height: 8),
-      ActionRows(radius: 8, [_row('Back up', _backUp), _row('Restore', _restore), _row('Export to CSV', _export), if (_before != null) _row('Undo restore', _undo)]),
+      ActionRows(radius: 8, [_row('Back up', _backUp), _row('Restore', _restore), _row('Export to CSV', _export), _row('Import from CSV', _import), if (_before != null) _row('Undo restore', _undo), if (_added != null) _row('Undo import', _undoImport)]),
       const SizedBox(height: 8),
-      const Text('Saves your subscriptions to a file you choose. Keep a copy somewhere other than this phone.', style: dim),
+      const Text('Saves your subscriptions to a file you choose. Keep a copy somewhere other than this phone. A CSV to import needs Name and Price columns.', style: dim),
       const SizedBox(height: 16),
       _auto(),
       if (_said != null) Said(_said!),

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:subie/data/import.dart';
 import 'package:subie/puff/puff.dart';
 import 'package:subie/ui/kit.dart';
 import 'package:subie/ui/qol.dart';
@@ -1626,7 +1627,7 @@ void main() {
     await store.save(sub('b', DateTime(2027, 1, 20), amount: 300));
     await tester.pumpWidget(SubieApp(store: store));
     await tester.pumpAndSettle();
-    expect(find.text('Rs\u00a0100 of Rs\u00a0400 paid'), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp(r'^Rs 100\s+paid$')), findsOneWidget);
     expect(find.bySemanticsLabel('5 January, a, paid'), findsOneWidget);
     expect(find.bySemanticsLabel('20 January, b'), findsOneWidget);
     await tester.tap(find.text('January 2027'));
@@ -1756,4 +1757,139 @@ void main() {
     expect(picked, 0);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets("the summary card holds what is paid, what is close and the budget", (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    SharedPreferences.setMockInitialValues({"introSeen": true, "findLogos": false, "askUse": false, "budget": 1000});
+    final store = Store(await SharedPreferences.getInstance(), clock: () => DateTime(2027, 6, 15, 9));
+    Subscription s(String name, double amount, int day) =>
+        Subscription(id: name, name: name, icon: "other", amount: amount, first: DateTime(2027, 1, day), cycle: Cycle.monthly, checked: DateTime(2027, 6, 1));
+    await store.save(s("Nayatel", 900, 12));
+    await store.save(s("Zong", 400, 20));
+    await tester.pumpWidget(SubieApp(store: store));
+    await tester.pumpAndSettle();
+    expect(find.bySemanticsLabel(RegExp(r"^Rs 900\s+paid$")), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp(r"^Rs 400\s+next 7\s+days$")), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp(r"^Rs 300\s+over budget$")), findsOneWidget);
+    expect(find.text("Regular month"), findsNothing);
+    // Another month has only the budget to say.
+    await tester.tap(find.bySemanticsLabel("Next month"));
+    await tester.pumpAndSettle();
+    expect(find.bySemanticsLabel(RegExp(r"paid$")), findsNothing);
+    expect(find.bySemanticsLabel(RegExp(r"^Rs 300\s+over budget$")), findsOneWidget);
+  });
+
+  test("a letter tile takes the first letter a name shows", () {
+    expect(letterOf("  nayatel"), "N");
+    expect(letterOf("\u200Bzong"), "Z");
+    expect(letterOf("   "), "");
+    expect(letterOf("\u200F\u00AD\u3164bill"), "B");
+  });
+
+
+  group("csv import", () {
+    final today = DateTime(2027, 6, 15);
+    Imported read(String text, {List<Subscription> have = const [], double bankTax = 0}) =>
+        readCsv(text, today: today, icon: iconFor, have: have, bankTax: bankTax);
+
+    test("takes back what the export wrote", () {
+      final mine = [
+        Subscription(id: "1", name: "=1+1", icon: "other", amount: 1100, first: DateTime(2027, 1, 31), note: "a, \"b\"\nc", list: "Work"),
+        Subscription(id: "2", name: "ChatGPT", icon: "ai", amount: 21, currency: "USD", tax: 4, people: 2, cycle: Cycle.yearly, first: DateTime(2027, 3, 2)),
+        Subscription(id: "3", name: "Gym", icon: "gym", amount: 4000, cycle: Cycle.custom, everyDays: 10, first: DateTime(2027, 5, 1)).setPaused(true, today),
+      ];
+      final got = read("\uFEFF${writeCsv(mine, const {"USD": 280}, today)}");
+      expect(got.skipped, isEmpty);
+      for (final (i, s) in got.items.indexed) {
+        final m = mine[i];
+        expect((s.name, s.amount, s.currency, s.cycle, s.people, s.tax, s.first, s.note, s.list, s.paused),
+            (m.name, m.amount, m.currency, m.cycle, m.people, m.tax, m.first, m.note, m.list, m.paused));
+      }
+      expect(got.items[2].everyDays, 10);
+      expect({for (final s in got.items) s.id}.length, 3);
+    });
+
+    test("reads a sheet typed by hand", () {
+      final got = read("Name;Amount;Date\nNetflix;Rs 1.100,50;20/06/2027\nSpotify;\$9,99;3 Jul 2027\n", bankTax: 5);
+      expect(got.items.map((s) => (s.amount, s.currency, s.tax, s.first)),
+          [(1100.5, "PKR", 0.0, DateTime(2027, 6, 20)), (9.99, "USD", 5.0, DateTime(2027, 7, 3))]);
+      expect(got.items.first.icon, "netflix");
+      // A day above 12 in second place: the month is written first.
+      expect(read("name,price,date\na,1,7/4/2027\nb,1,6/20/2027").items.first.first, DateTime(2027, 7, 4));
+    });
+
+    test("a billing day changed since the start follows the next payment", () {
+      final s = read("name,price,next payment,started\na,1,2027-06-20,2027-01-05").items.single;
+      expect(s.first, DateTime(2027, 6, 20));
+    });
+
+    test("a second file adds to the first and never writes over it", () async {
+      SharedPreferences.setMockInitialValues({});
+      final store = Store(await SharedPreferences.getInstance(), clock: () => today);
+      for (final file in ["name,price\nNetflix,100\nSpotify,200", "name,price\nGym,300\nCloud,400"]) {
+        await store.restore((items: read(file, have: store.items).items, settings: const {}), replace: false);
+      }
+      expect(store.items.map((s) => s.name), ["Netflix", "Spotify", "Gym", "Cloud"]);
+    });
+
+    test("never turns one price or currency into another", () {
+      final got = read("name,price\na,.99\nb,\$.99\nc,1.100\nd,\"1,100/-\"\ne,CN¥5\nf,₹500\ng,AU\$ 5\nh,Rs. 40\ni,(5.00)\nj,−5\nk,CHF 10\nl,NZ\$5\nm,\uFFFD5");
+      expect(got.items.map((s) => (s.name, s.amount, s.currency)), [
+        ("a", 0.99, "PKR"), ("b", 0.99, "USD"), ("c", 1100.0, "PKR"), ("d", 1100.0, "PKR"),
+        ("e", 5.0, "CNY"), ("f", 500.0, "INR"), ("g", 5.0, "AUD"), ("h", 40.0, "PKR"),
+      ]);
+      expect(got.skipped.length, 5);
+    });
+
+    test("cancelled and paused ones keep their days", () {
+      final mine = [
+        Subscription(id: "1", name: "old", icon: "other", amount: 100, first: DateTime(2025, 1, 5)).cancel(DateTime(2025, 3, 10)),
+        Subscription(id: "2", name: "held", icon: "other", amount: 100, first: DateTime(2027, 1, 5)).setPaused(true, DateTime(2027, 4, 1)),
+      ];
+      final got = read(writeCsv(mine, const {}, today)).items;
+      expect(got.first.spent(today), mine.first.spent(today));
+      expect(got.last.spent(today), mine.last.spent(today));
+      expect(read("name,price,status\na,1,cancelled\nb,1,expired").skipped.length, 2);
+    });
+
+    test("says what it did not read, and stops at an open quote", () {
+      expect(read("name,price,colour\na,1,red").unread, ["colour"]);
+      expect(read("name,price,period\na,1,Yearly").items.single.cycle, Cycle.yearly);
+      expect(() => read("name,price,note\na,1,\"hi\nb,2,x"), throwsFormatException);
+    });
+
+    test("joins no numbers and drops no bank charges", () {
+      final got = read("name,price,currency,bank charges\na,10 per 3 months,PKR\nb,5 for 2,PKR\nc,1e3,PKR\nd,PKR.500,PKR\ne,100,USD,4%\nf,100,USD,lots");
+      expect(got.items.map((s) => (s.name, s.amount, s.tax)), [("d", 500.0, 0.0), ("e", 100.0, 4.0)]);
+      expect(got.skipped.length, 4);
+      final have = [Subscription(id: "x", name: "Netflix", icon: "netflix", amount: 1, first: today, list: "Family")];
+      expect(read("name,price\nNetflix,100", have: have).items, isEmpty);
+      expect(read("name,price,list\nNetflix,100,Work", have: have).items, hasLength(1));
+    });
+
+    test("a moved billing day and a pause before cancelling survive the trip", () {
+      final moved = Subscription(id: "1", name: "moved", icon: "other", amount: 100, first: DateTime(2027, 5, 31),
+          earlier: [(until: DateTime(2027, 5, 31), amount: 100.0, currency: "PKR", cycle: Cycle.monthly, everyDays: 30, people: 1, tax: 0.0, first: DateTime(2027, 1, 30), made: DateTime(2027, 5, 31))]);
+      final held = Subscription(id: "2", name: "held", icon: "other", amount: 100, first: DateTime(2026, 1, 5))
+          .setPaused(true, DateTime(2026, 6, 10))
+          .cancel(DateTime(2027, 6, 1));
+      final got = read(writeCsv([moved, held], const {}, today)).items;
+      expect(got.first.first, DateTime(2027, 5, 31));
+      expect(got.first.chargesBetween(DateTime(2027, 7, 1), DateTime(2027, 7, 31)), [DateTime(2027, 7, 31)]);
+      expect(got.last.spent(today), held.spent(today));
+    });
+
+    test("leaves out what it cannot read, and says why", () {
+      final have = [Subscription(id: "x", name: "Netflix", icon: "netflix", amount: 1, first: today)];
+      final got = read("name,price,billed,date,currency\nnetflix,5\n,5\nb,free\nc,5,fortnightly\nd,5,,31/02/2027\ne,5,,,XYZ\nf,-5\ng,5\ng,5", have: have);
+      expect(got.items.map((s) => s.name), ["g"]);
+      expect(got.skipped.length, 8);
+      expect(() => read(""), throwsFormatException);
+      expect(() => read("a,b\n1,2"), throwsFormatException);
+      expect(() => read("name,price\n"), throwsFormatException);
+    });
+  });
+
 }

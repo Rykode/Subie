@@ -14,55 +14,6 @@ import 'kit.dart';
 import 'theme.dart';
 
 const _good = Color(0xFF86EFAC);
-const _near = Color(0xFFFDBA74);
-const _over = Color(0xFFFCA5A5);
-
-/// How much of the month's budget is taken.
-class BudgetLine extends StatelessWidget {
-  const BudgetLine({super.key, required this.spent, required this.budget, this.allLists = false});
-
-  /// Said when a single list is shown, which the budget is not for.
-  final bool allLists;
-
-  final int spent;
-  final int budget;
-
-  @override
-  Widget build(BuildContext context) {
-    final near = spent >= budget * .9;
-    final color = spent > budget ? _over : near ? _near : _good;
-    final said = spent > budget
-        ? 'Over budget by ${rupees(spent - budget)}'
-        : '${rupees(budget - spent)} of ${rupees(budget)} budget left';
-    // An amount never breaks from its "Rs".
-    final text = (allLists ? '$said, all lists' : said).replaceAll('Rs ', 'Rs\u00a0');
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(40, 12, 40, 0),
-      child: Column(
-        children: [
-          ClipRRect(
-            borderRadius: BorderRadius.circular(4),
-            child: SizedBox(
-              width: double.infinity,
-              height: 6,
-              child: ColoredBox(
-                color: const Color(0x1FFFFFFF),
-                child: TweenAnimationBuilder<double>(
-                  tween: Tween(end: (spent / budget).clamp(0, 1).toDouble()),
-                  duration: Puff.off(context) ? Duration.zero : Puff.reveal,
-                  curve: Puff.expo,
-                  builder: (_, v, _) => FractionallySizedBox(alignment: Alignment.centerLeft, widthFactor: v, heightFactor: 1, child: ColoredBox(color: color)),
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text(text, textAlign: TextAlign.center, style: TextStyle(color: spent > budget || near ? color : soft, fontSize: 13, fontWeight: FontWeight.w500)),
-        ],
-      ),
-    );
-  }
-}
 
 /// Asks about one subscription at a time. It folds away once answered.
 class UseCard extends StatelessWidget {

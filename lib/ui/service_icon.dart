@@ -55,8 +55,28 @@ String iconFor(String name) {
   return 'other';
 }
 
+/// Tiles for the ones with no drawing, dark enough for a white letter.
+const _letterTiles = [Color(0xFF2563EB), Color(0xFF0F766E), Color(0xFF7C3AED), Color(0xFFBE185D), Color(0xFFB45309), Color(0xFF4D7C0F)];
+
+/// The first letter of a name, or nothing where none would show.
+String letterOf(String name) {
+  // Past spaces, direction marks and the fillers that would leave a blank tile.
+  final shows = RegExp(r'[\p{L}\p{N}\p{S}\p{P}]', unicode: true);
+  const fillers = {'\u115F', '\u1160', '\u3164', '\uFFA0', '\u2800'};
+  for (final c in name.characters) {
+    if (shows.hasMatch(c) && !fillers.contains(c)) return c.toUpperCase();
+  }
+  return '';
+}
+
+/// Always the same for one letter, so it holds still while a name is typed.
+Color letterTile(String letter) => _letterTiles[letter.codeUnits.fold(0, (a, b) => a + b) % _letterTiles.length];
+
 class ServiceIcon extends StatelessWidget {
-  const ServiceIcon(this.icon, {super.key, required this.size, this.glyphOnly = false, this.logo});
+  const ServiceIcon(this.icon, {super.key, required this.size, this.glyphOnly = false, this.logo, this.name});
+
+  /// Gives a service with no drawing or logo its own letter and colour.
+  final String? name;
 
   /// A fetched app icon, shown instead of the drawn one.
   final String? logo;
@@ -81,12 +101,25 @@ class ServiceIcon extends StatelessWidget {
           width: size,
           height: size,
           fit: BoxFit.cover,
+          excludeFromSemantics: true,
           gaplessPlayback: true,
-          errorBuilder: (_, _, _) => ServiceIcon(icon, size: size),
+          errorBuilder: (_, _, _) => ServiceIcon(icon, name: name, size: size),
         ),
       );
     }
     final s = services[icon] ?? services['other']!;
+    final called = name;
+    final letter = called == null || s != services['other'] || glyphOnly ? '' : letterOf(called);
+    if (letter.isNotEmpty) {
+      // The name is beside it, so a screen reader needn't hear its first letter.
+      return ExcludeSemantics(child: Container(
+        width: size,
+        height: size,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(color: letterTile(letter), borderRadius: BorderRadius.circular(size * .26)),
+        child: Text(letter, textScaler: TextScaler.noScaling, style: TextStyle(fontFamily: 'Rubik', fontWeight: FontWeight.w600, fontSize: size * .5, height: 1.1, color: Colors.white)),
+      ));
+    }
     final art = SvgPicture.string(
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="${glyphOnly ? '6 6 34 34' : '0 0 46 46'}">${s.glyph}</svg>',
       width: size,

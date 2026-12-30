@@ -11,47 +11,70 @@ import 'service_icon.dart';
 import 'kit.dart';
 import 'theme.dart';
 
-/// How much of the month has been paid. With a budget on show there is a bar
-/// already, so this is only the words.
-class PaidLine extends StatelessWidget {
-  const PaidLine({super.key, required this.paid, required this.total, required this.bar});
+/// One figure under the bar.
+typedef Fact = ({String value, String label, Color color});
 
-  final int paid;
-  final int total;
-  final bool bar;
+/// What is paid, what is close and the budget, in one card with one bar.
+class SummaryCard extends StatelessWidget {
+  const SummaryCard({super.key, required this.facts, this.fraction, this.color = accent});
+
+  final List<Fact> facts;
+
+  /// How full the bar is; no bar without it.
+  final double? fraction;
+  final Color color;
+
+  Widget _fact(Fact f, {required bool wide}) {
+    final figure = bold.copyWith(fontSize: 16, color: f.color, fontFeatures: figures);
+    return MergeSemantics(
+      child: wide
+          // One run of text, so the two sit on one baseline.
+          ? Text.rich(TextSpan(children: [TextSpan(text: f.value, style: figure), TextSpan(text: '  ${f.label}', style: dim)]))
+          : Column(children: [
+              FittedBox(fit: BoxFit.scaleDown, child: Text(f.value, style: figure)),
+              Text(f.label, textAlign: TextAlign.center, style: dim),
+            ]),
+    );
+  }
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(40, 12, 40, 0),
-    child: Column(
-      children: [
-        if (bar) ...[
-          ClipRRect(
-            borderRadius: BorderRadius.circular(4),
-            child: SizedBox(
-              width: double.infinity,
-              height: 6,
-              child: ColoredBox(
-                color: const Color(0x1FFFFFFF),
-                child: TweenAnimationBuilder<double>(
-                  tween: Tween(begin: 0, end: (paid / total).clamp(0, 1).toDouble()),
-                  duration: Puff.off(context) ? Duration.zero : Puff.reveal,
-                  curve: Puff.expo,
-                  builder: (_, v, _) => FractionallySizedBox(alignment: Alignment.centerLeft, widthFactor: v, heightFactor: 1, child: const ColoredBox(color: accent)),
+  Widget build(BuildContext context) {
+    // Large text goes down the card, a line each, and not across it.
+    final wide = MediaQuery.textScalerOf(context).scale(16) > 20;
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(top: 12),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(color: card, borderRadius: BorderRadius.circular(20)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (fraction case final full?) ...[
+            ClipRRect(
+              borderRadius: BorderRadius.circular(4),
+              child: SizedBox(
+                height: 8,
+                child: ColoredBox(
+                  color: raised,
+                  child: TweenAnimationBuilder<double>(
+                    tween: Tween(begin: 0, end: full.clamp(0, 1).toDouble()),
+                    duration: Puff.off(context) ? Duration.zero : Puff.reveal,
+                    curve: Puff.expo,
+                    builder: (_, v, _) => FractionallySizedBox(alignment: Alignment.centerLeft, widthFactor: v, heightFactor: 1, child: ColoredBox(color: color)),
+                  ),
                 ),
               ),
             ),
-          ),
-          const SizedBox(height: 8),
+            const SizedBox(height: 12),
+          ],
+          if (wide)
+            for (final f in facts) _fact(f, wide: true)
+          else
+            Row(crossAxisAlignment: CrossAxisAlignment.start, spacing: 12, children: [for (final f in facts) Expanded(child: _fact(f, wide: false))]),
         ],
-        Text(
-          '${rupees(paid)} of ${rupees(total)} paid'.replaceAll('Rs ', 'Rs\u00a0'),
-          textAlign: TextAlign.center,
-          style: const TextStyle(color: soft, fontSize: 13, fontWeight: FontWeight.w500),
-        ),
-      ],
-    ),
-  );
+      ),
+    );
+  }
 }
 
 /// Any month of any year, without swiping there one at a time.
@@ -177,7 +200,7 @@ class NameSuggestions extends StatelessWidget {
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            ServiceIcon(iconFor(n), size: 20),
+                            ServiceIcon(iconFor(n), name: n, size: 20),
                             const SizedBox(width: 8),
                             Flexible(child: Text(n, style: bold.copyWith(fontSize: 13))),
                           ],

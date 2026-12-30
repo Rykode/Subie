@@ -600,7 +600,7 @@ class _FormScreenState extends State<FormScreen> {
                                       scale: Tween(begin: .88, end: 1.0).animate(a),
                                       child: FadeTransition(opacity: a, child: child),
                                     ),
-                                    child: ServiceIcon(icon, key: ValueKey(logo ?? icon), logo: logo, size: 68),
+                                    child: ServiceIcon(icon, key: ValueKey(logo ?? (icon == 'other' ? letterOf(_name.text) : icon)), logo: logo, name: _name.text, size: 68),
                                   ),
                                 ),
                               ),
@@ -611,7 +611,8 @@ class _FormScreenState extends State<FormScreen> {
                                   child: Reveal(
                                     rise: 0,
                                     scale: .6,
-                                    child: Press(
+                                    // A node of its own, the size of the button.
+                                    child: Semantics(container: true, child: Press(
                                       onTap: _dropLogo,
                                       label: 'Remove logo',
                                       radius: 22,
@@ -632,7 +633,7 @@ class _FormScreenState extends State<FormScreen> {
                                           ),
                                         ),
                                       ),
-                                    ),
+                                    )),
                                   ),
                                 ),
                             ],

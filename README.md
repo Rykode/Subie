@@ -24,7 +24,7 @@ Dark only. No account and no server of its own: your data is kept on the phone.
 - An occasional "Still using it?" in the app.
 
 **Keeping your data**
-- Back up and restore as a JSON file, export to CSV, or save automatically to a folder you choose.
+- Back up and restore as a JSON file, export to CSV or import from one, or save automatically to a folder you choose.
 - Fingerprint or PIN lock.
 
 ## Privacy

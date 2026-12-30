@@ -180,7 +180,8 @@ class SubSheet extends StatelessWidget {
           .difference(DateTime.utc(today.year, today.month, today.day))
           .inDays;
       // The canvas glows in the service's own colour.
-      final tile = (services[s.icon] ?? services['other']!).tile;
+      final letter = s.logo?.isNotEmpty != true && (services[s.icon] ?? services['other']) == services['other'] ? letterOf(s.name) : '';
+      final tile = letter.isEmpty ? (services[s.icon] ?? services['other']!).tile : letterTile(letter);
       final hue = tile.computeLuminance() > .8 || tile.computeLuminance() < .01
           ? const Color(0xFFB91C1C)
           : tile;
@@ -247,7 +248,7 @@ class SubSheet extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 12),
-            ServiceIcon(s.icon, logo: s.logo, size: 72),
+            ServiceIcon(s.icon, logo: s.logo, name: s.name, size: 72),
             const SizedBox(height: 12),
             Text(s.name, style: bold.copyWith(fontSize: 20), textAlign: TextAlign.center),
             Text(s.trial && next != null && next == s.first ? '${cycleName(s)} · trial ends ${shortDate(next)}' : cycleName(s), textAlign: TextAlign.center, style: const TextStyle(color: pale, fontSize: 14, fontWeight: FontWeight.w500)),
@@ -416,7 +417,7 @@ class RemindersSheet extends StatelessWidget {
                   constraints: const BoxConstraints(minHeight: 56),
                   child: Row(
                     children: [
-                      ServiceIcon(plan[i].sub.icon, logo: plan[i].sub.logo, size: 36),
+                      ServiceIcon(plan[i].sub.icon, logo: plan[i].sub.logo, name: plan[i].sub.name, size: 36),
                       const SizedBox(width: 12),
                       Expanded(
                         child: Column(

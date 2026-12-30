@@ -272,11 +272,11 @@ class _MonthScreenState extends State<MonthScreen> with WidgetsBindingObserver {
                       scrollCacheExtent: const ScrollCacheExtent.pixels(0),
                       padding: const EdgeInsets.fromLTRB(20, 0, 20, 100),
                       children: [
-                        const SizedBox(height: 44),
+                        const SizedBox(height: 8),
                         // The total and the calendar turn together.
                         TurnSwipe(
                           onTurn: _go,
-                          child: Column(children: [_head(all), const SizedBox(height: 56), _calendar(context)]),
+                          child: Column(children: [_head(all), const SizedBox(height: 16), _calendar(context)]),
                         ),
                         if (store.unreadable > 0)
                           Container(
@@ -435,8 +435,8 @@ class _MonthScreenState extends State<MonthScreen> with WidgetsBindingObserver {
     final paid = !unknown && !empty && (past || amount == 0);
     final orange = yearly && !paid && !empty;
     final spend = store.budget > 0 ? store.monthSpend(_month) : 0;
-    // Over budget, a green "Regular month" above it would contradict it.
-    final chip = unknown ? 'Rate missing' : empty ? 'Nothing due' : paid ? 'All paid' : store.budget > 0 && spend > store.budget ? null : yearly ? 'Yearly charge this month' : 'Regular month';
+    // Said only when the month is out of the ordinary.
+    final chip = unknown ? 'Rate missing' : empty ? 'Nothing due' : paid ? 'All paid' : store.budget > 0 && spend > store.budget ? null : yearly ? 'Yearly charge this month' : null;
     final after = unknown ? 'some prices are left out' : empty || paid ? null : current ? 'left to pay' : 'due';
     return Reveal(
       id: ('head', 0),
@@ -460,7 +460,7 @@ class _MonthScreenState extends State<MonthScreen> with WidgetsBindingObserver {
                       child: Center(
                         child: FittedBox(
                           fit: BoxFit.scaleDown,
-                          child: Text('${months[_month.month - 1]} ${_month.year}', style: const TextStyle(color: soft, fontSize: 16, fontWeight: FontWeight.w500)),
+                          child: Text('${months[_month.month - 1]} ${_month.year}', style: bold.copyWith(color: soft, fontSize: 14)),
                         ),
                       ),
                     ),
@@ -497,18 +497,30 @@ class _MonthScreenState extends State<MonthScreen> with WidgetsBindingObserver {
                 if (after != null) Text(after, style: const TextStyle(color: soft, fontSize: 13, fontWeight: FontWeight.w500)),
               ],
             ),
-          if (current && store.dueSoon() > 0)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Text('${rupees(store.dueSoon())} due in the next 7\u00a0days', textAlign: TextAlign.center, style: const TextStyle(color: soft, fontSize: 13, fontWeight: FontWeight.w500)),
-            ),
-          // Under a budget the bar is already there, so nothing paid yet is not worth a line.
-          if (current && !unknown && !empty && (store.budget == 0 || store.monthTotal(_month) > store.leftToPay(_month)))
-            PaidLine(paid: (store.monthTotal(_month) - store.leftToPay(_month)).clamp(0, store.monthTotal(_month)), total: store.monthTotal(_month), bar: store.budget == 0),
-          if (store.budget > 0) BudgetLine(spent: spend, budget: store.budget, allLists: store.list != null),
+          _summary(current: current, unknown: unknown, empty: empty, spend: spend),
         ],
       ),
     );
+  }
+
+  Widget _summary({required bool current, required bool unknown, required bool empty, required int spend}) {
+    final total = store.monthTotal(_month);
+    final counting = current && !unknown && !empty;
+    final paid = counting ? (total - store.leftToPay(_month)).clamp(0, total) : 0;
+    final soon = current ? store.dueSoon() : 0;
+    final budget = store.budget;
+    final over = spend > budget;
+    final state = over ? danger : spend >= budget * .9 ? warm : ink;
+    final facts = <Fact>[
+      if (counting) (value: rupees(paid), label: 'paid', color: ink),
+      if (soon > 0) (value: rupees(soon), label: 'next 7\u00a0days', color: warm),
+      // The budget is for every list, so say so while one is on show.
+      if (budget > 0) (value: rupees((budget - spend).abs()), label: '${over ? 'over' : 'under'} budget${store.list == null ? '' : ', all lists'}', color: state),
+    ];
+    if (facts.isEmpty) return const SizedBox.shrink();
+    // This month shows how much is paid; another, how much of the budget it takes.
+    final fraction = counting ? paid / total : budget > 0 ? spend / budget : null;
+    return SummaryCard(facts: facts, fraction: fraction, color: counting || state == ink ? accent : state);
   }
 
   Widget _calendar(BuildContext context) {
@@ -640,11 +652,7 @@ class _Day extends StatelessWidget {
               ),
             ),
             if (subs.isEmpty)
-              Positioned(
-                right: 5,
-                bottom: 3,
-                child: Text('${date.day}', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w500, color: isToday ? ink : soft)),
-              )
+              Center(child: Text('${date.day}', style: bold.copyWith(fontSize: 13, color: isToday ? ink : soft)))
             else ...[
               Padding(
                 padding: const EdgeInsets.all(4),
@@ -717,7 +725,7 @@ class _Day extends StatelessWidget {
   Widget _sticker() => LayoutBuilder(
     builder: (_, box) {
       final side = box.maxWidth;
-      Widget icon(Subscription s, double size) => ServiceIcon(s.icon, logo: s.logo, size: size);
+      Widget icon(Subscription s, double size) => ServiceIcon(s.icon, logo: s.logo, name: s.name, size: size);
       if (subs.length == 1) return icon(subs.first, side);
       // The first one whole, with the next peeking out from behind it.
       final size = side * .72;

@@ -83,7 +83,7 @@ String writeCsv(List<Subscription> items, Rates rates, DateTime today) {
 
   String day(DateTime? d) => d == null ? '' : d.toIso8601String().substring(0, 10);
   return [
-    ['Name', 'Price', 'Currency', 'Billed', 'Split between', 'Bank charges %', 'Your share', 'Your share in PKR', 'Status', 'Next payment', 'Started', 'Category', 'List', 'Pay with', 'Note'],
+    ['Name', 'Price', 'Currency', 'Billed', 'Split between', 'Bank charges %', 'Your share', 'Your share in PKR', 'Status', 'Next payment', 'Started', 'Category', 'List', 'Pay with', 'Note', 'Counted from', 'Paused on', 'Cancelled on'],
     for (final s in items)
       [
         s.name,
@@ -101,6 +101,9 @@ String writeCsv(List<Subscription> items, Rates rates, DateTime today) {
         s.list,
         s.payWith,
         s.note,
+        day(s.first),
+        day(s.paused ? s.pauses.last.from : null),
+        day(s.cancelled),
       ],
   ].map((row) => row.map(cell).join(',')).join('\r\n');
 }

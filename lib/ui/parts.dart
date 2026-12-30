@@ -62,7 +62,7 @@ class SubRow extends StatelessWidget {
                   if (picked == true)
                     const SizedBox(width: 40, height: 40, child: Center(child: CircleAvatar(radius: 14, backgroundColor: accent, child: Glyph(Glyph.check, size: 16, color: onAccent))))
                   else
-                    ServiceIcon(sub.icon, logo: sub.logo, size: 40),
+                    ServiceIcon(sub.icon, logo: sub.logo, name: sub.name, size: 40),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Column(

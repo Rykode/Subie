@@ -117,7 +117,7 @@ class CancelledSheet extends StatelessWidget {
           child: ExcludeSemantics(
             child: Row(
               children: [
-                ServiceIcon(s.icon, logo: s.logo, size: 40),
+                ServiceIcon(s.icon, logo: s.logo, name: s.name, size: 40),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Column(
