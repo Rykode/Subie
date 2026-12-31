@@ -12,7 +12,8 @@ const _sources = [
   'https://latest.currency-api.pages.dev/v1/currencies/usd.json',
 ];
 
-/// Rupees for one of each currency, from the list's dollar prices.
+/// Rupees for one of each currency, from the list's dollar prices. They are
+/// read into whatever currency is chosen.
 Rates parseRates(String body) {
   final usd = (jsonDecode(body) as Map)['usd'] as Map;
   final pkr = (usd['pkr'] as num).toDouble();

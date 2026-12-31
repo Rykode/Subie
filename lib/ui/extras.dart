@@ -74,7 +74,7 @@ class UseCard extends StatelessWidget {
   }
 
   String _cost(Subscription s) {
-    final year = inRupees({s.currency: s.yearly}, store.rates);
+    final year = totalsText({s.currency: s.yearly}, store.rates);
     final due = s.next(store.today);
     return '$year a year${s.cycle == Cycle.yearly && due != null ? ', renews ${shortDate(due)}' : ''}';
   }
@@ -85,7 +85,7 @@ class SpendBars extends StatefulWidget {
   const SpendBars({super.key, required this.amounts, required this.now});
 
   /// January to December, in rupees.
-  final List<int> amounts;
+  final List<num> amounts;
 
   /// The month to mark, 1 to 12, or null in another year.
   final int? now;
@@ -100,12 +100,12 @@ class _SpendBarsState extends State<SpendBars> {
   @override
   Widget build(BuildContext context) {
     final amounts = widget.amounts;
-    final most = amounts.fold(1, (a, b) => b > a ? b : a);
+    final most = amounts.fold<num>(1, (a, b) => b > a ? b : a);
     final at = _picked ?? (widget.now ?? 1) - 1;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text('${months[at]}: ${rupees(amounts[at])}', style: bold.copyWith(fontSize: 14, fontFeatures: figures)),
+        Text('${months[at]}: ${homeMoney(amounts[at])}', style: bold.copyWith(fontSize: 14, fontFeatures: figures)),
         const SizedBox(height: 8),
         Row(
           crossAxisAlignment: CrossAxisAlignment.end,
@@ -115,7 +115,7 @@ class _SpendBarsState extends State<SpendBars> {
                 child: Semantics(
                   button: true,
                   selected: i == at,
-                  label: '${months[i]}, ${rupees(amounts[i])}',
+                  label: '${months[i]}, ${homeMoney(amounts[i])}',
                   child: GestureDetector(
                     behavior: HitTestBehavior.opaque,
                     onTap: () => setState(() => _picked = i),
@@ -211,7 +211,7 @@ class _PaymentHistoryState extends State<PaymentHistory> {
 
 /// Types in one number. Empty or 0 turns it off. Pops with the number.
 class NumberDialog extends StatefulWidget {
-  const NumberDialog({super.key, required this.title, required this.value, this.prefix, this.suffix, this.hint = '', this.decimal = false});
+  const NumberDialog({super.key, required this.title, required this.value, this.prefix, this.suffix, this.hint = '', this.decimal = false, this.percent = true});
 
   final String title;
   final num value;
@@ -219,6 +219,9 @@ class NumberDialog extends StatefulWidget {
   final String? suffix;
   final String hint;
   final bool decimal;
+
+  /// Whether a decimal one is a percentage, rather than an amount.
+  final bool percent;
 
   @override
   State<NumberDialog> createState() => _NumberDialogState();
@@ -242,8 +245,7 @@ class _NumberDialogState extends State<NumberDialog> {
       controller: _text,
       autofocus: true,
       keyboardType: TextInputType.numberWithOptions(decimal: widget.decimal),
-      // The one decimal number asked for this way is a percentage.
-      inputFormatters: [widget.decimal ? percentInput : wholeInput],
+      inputFormatters: [!widget.decimal ? wholeInput : widget.percent ? percentInput : decimalInput],
       style: bold.copyWith(fontSize: 16, color: ink),
       contextMenuBuilder: fieldMenu,
       decoration: field(prefix: widget.prefix, suffix: widget.suffix, hint: widget.hint),

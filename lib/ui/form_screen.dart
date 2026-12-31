@@ -6,8 +6,10 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../data/backup.dart';
 import '../data/links.dart';
 import '../data/logos.dart';
+import '../data/receipt.dart';
 import '../data/store.dart';
 import '../data/subscription.dart';
 import '../puff/puff.dart';
@@ -19,6 +21,7 @@ import 'parts.dart';
 import 'qol.dart';
 import 'service_icon.dart';
 import 'kit.dart';
+import 'lock.dart';
 import 'theme.dart';
 import 'toast.dart';
 
@@ -146,7 +149,7 @@ class _FormScreenState extends State<FormScreen> {
   }
   String? _picked;
   late final _price = TextEditingController(text: seed == null ? '' : _plain(seed!.amount))..addListener(_edited);
-  late var _currency = seed?.currency ?? 'PKR';
+  late var _currency = seed?.currency ?? home;
 
   /// What the bank adds, in percent.
   late final _tax = TextEditingController(text: seed != null && seed!.tax > 0 ? _plain(seed!.tax) : '')..addListener(_edited);
@@ -157,32 +160,31 @@ class _FormScreenState extends State<FormScreen> {
   void _usualTax() {
     if (seed != null || _taxTyped) return;
     final usual = widget.store.bankTax;
-    _tax.text = _currency != 'PKR' && usual > 0 ? _plain(usual) : '';
+    _tax.text = _currency != home && usual > 0 ? _plain(usual) : '';
   }
 
   static String _plain(double v) => v == v.roundToDouble() ? '${v.round()}' : v.toStringAsFixed(2);
 
   Future<void> _pickCurrency(BuildContext anchor) async {
-    final code = await pickFrom<String>(anchor, {for (final c in currencies.entries) c.key: '${c.key}  ${c.value.$2}'});
+    final code = await showPuffDialog<String>(anchor, (_) => CurrencyDialog(current: _currency));
     if (code == null || !mounted) return;
     setState(() {
       _currency = code;
       _usualTax();
     });
-    // Rupees are whole.
     final typed = double.tryParse(_price.text);
-    if (code == 'PKR' && typed != null) _price.text = '${typed.round()}';
-    if (code != 'PKR' && !widget.store.rates.containsKey(code)) await widget.store.refreshRates();
+    if (whole.contains(code) && typed != null) _price.text = '${typed.round()}';
+    if (code != home && !widget.store.rates.containsKey(code)) await widget.store.refreshRates();
   }
 
-  /// Under the price: what it comes to in rupees.
+  /// Under the price: what it comes to in the chosen currency.
   Widget _converted() => ListenableBuilder(
     listenable: widget.store,
     builder: (context, _) {
       final rate = widget.store.rates[_currency];
       final typed = double.tryParse(_price.text) ?? 0;
       return Text(
-        rate == null ? 'No rate yet. Type one in Settings.' : '≈ ${money((typed * rate * (1 + _taxed / 100)).round())}${_taxed > 0 ? ' with bank charges' : ''}  ·  1 $_currency = ${rateText(rate)}',
+        rate == null ? 'No rate yet. Type one in Settings.' : '≈ ${homeMoney(typed * rate * (1 + _taxed / 100))}${_taxed > 0 ? ' with bank charges' : ''}  ·  1 $_currency = ${rateText(rate)}',
         textAlign: TextAlign.center,
         style: dim.copyWith(fontSize: 13),
       );
@@ -229,6 +231,100 @@ class _FormScreenState extends State<FormScreen> {
     super.dispose();
   }
 
+  var _reading = false;
+
+  /// What the last screenshot came to.
+  String? _read;
+
+  /// What the last screenshot wrote, to take back when the next has none.
+  String? _scanName, _scanNote;
+  DateTime? _wasFirst;
+  var _scanTax = false;
+
+  /// Fills the form from a screenshot of a payment, to be checked and saved.
+  Future<void> _scan() async {
+    if (_reading) return;
+    setState(() {
+      _reading = true;
+      _read = null;
+    });
+    String said;
+    try {
+      steppingOut = true;
+      final List<Seen>? lines;
+      try {
+        lines = await scanPicture();
+      } finally {
+        steppingOut = false;
+      }
+      if (!mounted) return;
+      if (lines == null) {
+        setState(() => _reading = false);
+        return;
+      }
+      final got = readReceipt(lines, rates: widget.store.rates, today: widget.store.today);
+      if (got == null) {
+        said = "Couldn't find a price in that picture.";
+      } else {
+        said = _fill(got);
+        if (got.currency != home && !widget.store.rates.containsKey(got.currency)) await widget.store.refreshRates();
+      }
+    } on FormatException catch (e) {
+      said = e.message;
+    } on PlatformException catch (e) {
+      said = e.message ?? "Couldn't read that picture.";
+    } on MissingPluginException {
+      said = 'Reading screenshots works on the phone only.';
+    }
+    if (mounted) {
+      setState(() {
+        _reading = false;
+        _read = said;
+      });
+    }
+  }
+
+  String _fill(Receipt got) {
+    if (got.name.isNotEmpty) {
+      _name.text = _scanName = got.name;
+    } else if (_name.text == _scanName) {
+      _name.text = '';
+    }
+    if (_scanTax) {
+      _scanTax = _taxTyped = false;
+      _tax.text = '';
+    }
+    if (_wasFirst case final was?) {
+      _first = was;
+      _wasFirst = null;
+    }
+    if (_note.text == _scanNote) _note.text = '';
+    _scanNote = null;
+    _currency = got.currency;
+    _price.text = whole.contains(got.currency) ? '${got.amount.round()}' : _plain(got.amount);
+    // What the receipt shows stands over the usual bank charges.
+    if (got.tax != null) {
+      _taxTyped = _scanTax = true;
+      _tax.text = _plain(got.tax!);
+    } else {
+      _usualTax();
+    }
+    if (got.date case final day?) {
+      _wasFirst = _first;
+      _first = day;
+    }
+    if (got.card case final card?) {
+      _pay = 'Bank card';
+      if (_note.text.isEmpty) _note.text = _scanNote = card;
+    }
+    final check = [
+      if (got.name.isEmpty) 'the name',
+      if (got.date == null) 'the date',
+      'how often it repeats',
+    ].join(', ');
+    return 'Filled in. Check the price, $check before saving.${got.estimated ? " Bank charges are estimated from today's rate." : ''}';
+  }
+
   Future<void> _save() async {
     if (_saving) return;
     final name = _name.text.trim();
@@ -237,7 +333,7 @@ class _FormScreenState extends State<FormScreen> {
     final problem = name.isEmpty
         ? 'Give it a name.'
         : price == null
-        ? (_currency == 'PKR' ? 'Enter the price in whole rupees.' : 'Enter the price.')
+        ? (whole.contains(_currency) ? 'Enter the price as a whole number.' : 'Enter the price.')
         : _cycle == Cycle.custom && (every < 1 || every > maxDays)
         ? 'Days between charges: 1 to $maxDays.'
         : _cancel.text.trim().isNotEmpty && webLink(_cancel.text) == null
@@ -641,6 +737,27 @@ class _FormScreenState extends State<FormScreen> {
                           ),
                         ),
                       ),
+                      if (old == null && widget.copy == null) ...[
+                        Center(
+                          child: Pill(
+                            label: 'Fill from a screenshot',
+                            color: const Color(0x14FFFFFF),
+                            onTap: _scan,
+                            child: Text(_reading ? 'Reading…' : 'Fill from a screenshot', style: bold.copyWith(fontSize: 13)),
+                          ),
+                        ),
+                        AnimatedSize(
+                          duration: Puff.off(context) ? Duration.zero : Puff.glide,
+                          curve: Puff.glideCurve,
+                          child: _read == null
+                              ? const SizedBox(width: double.infinity)
+                              : Padding(
+                                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                                  child: Semantics(liveRegion: true, child: Text(_read!, textAlign: TextAlign.center, style: dim.copyWith(fontSize: 13))),
+                                ),
+                        ),
+                        const SizedBox(height: 8),
+                      ],
                       _bare(_name, 'Name', 20, focus: _nameFocus, next: _priceFocus.requestFocus),
                       NameSuggestions(
                         name: _name,
@@ -674,11 +791,11 @@ class _FormScreenState extends State<FormScreen> {
                               ),
                             ),
                             const SizedBox(width: 8),
-                            Semantics(label: 'Price', child: IntrinsicWidth(child: _bare(_price, '0', 44, number: true, decimal: _currency != 'PKR', focus: _priceFocus))),
+                            Semantics(label: 'Price', child: IntrinsicWidth(child: _bare(_price, '0', 44, number: true, decimal: !whole.contains(_currency), focus: _priceFocus))),
                           ],
                         ),
                       ),
-                      if (_currency != 'PKR') _converted(),
+                      if (_currency != home) _converted(),
                       const SizedBox(height: 12),
                       _billing(context, cycles),
                       const SizedBox(height: 12),

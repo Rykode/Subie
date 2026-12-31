@@ -22,8 +22,8 @@ class CancelledRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final count = store.cancelled.length;
     final known = store.rates;
-    final unknown = store.cancelled.any((s) => s.currency != 'PKR' && !known.containsKey(s.currency));
-    final saves = '${rupees(store.savedAYear)} a year saved${unknown ? ', some without a rate' : ''}';
+    final unknown = store.cancelled.any((s) => s.currency != home && !known.containsKey(s.currency));
+    final saves = '${homeMoney(store.savedAYear)} a year saved${unknown ? ', some without a rate' : ''}';
     return Press(
       onTap: () => showPuffSheet<void>(context, (_) => CancelledSheet(store: store)),
       label: 'Cancelled, $count, $saves',
@@ -64,7 +64,7 @@ class CancelledSheet extends StatelessWidget {
       final gone = store.cancelled;
       final today = store.today;
       final known = store.rates;
-      final unknown = gone.any((s) => s.currenciesUsed.any((c) => c != 'PKR' && !known.containsKey(c)));
+      final unknown = gone.any((s) => s.currenciesUsed.any((c) => c != home && !known.containsKey(c)));
       return Floating(
         top: 96,
         child: Column(
@@ -79,9 +79,9 @@ class CancelledSheet extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 4),
-            Text('You save ${rupees(store.savedAYear)} a year', style: bold.copyWith(fontSize: 16)),
+            Text('You save ${homeMoney(store.savedAYear)} a year', style: bold.copyWith(fontSize: 16)),
             Text(
-              '${rupees(store.savedSoFar)} saved so far, ${rupees(gone.fold<int>(0, (n, s) => n + sumInPkr(s.spent(today), known)))} spent before cancelling',
+              '${homeMoney(store.savedSoFar)} saved so far, ${homeMoney(gone.fold<num>(0, (n, s) => n + sumHome(s.spent(today), known)))} spent before cancelling',
               style: dim.copyWith(fontSize: 13),
             ),
             if (unknown) const Text('Some prices have no rate yet and are left out', style: dim),
@@ -102,8 +102,8 @@ class CancelledSheet extends StatelessWidget {
 
   Widget _row(BuildContext context, Subscription s) {
     final d = s.cancelled!;
-    final spent = inRupees(s.spent(store.today), store.rates);
-    final saves = inRupees({s.currency: s.yearly}, store.rates);
+    final spent = totalsText(s.spent(store.today), store.rates);
+    final saves = totalsText({s.currency: s.yearly}, store.rates);
     final note = 'Cancelled ${shortDate(d)} ${d.year}\nSpent $spent, saves $saves a year';
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),

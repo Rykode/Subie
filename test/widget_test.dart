@@ -423,7 +423,7 @@ void main() {
     expect(raised.pricesAfter(1200, 'PKR', today), raised.earlier, reason: 'one entry a day');
     expect(raised.pricesAfter(900, 'PKR', today), isEmpty, reason: 'put back the same day');
     final dollars = Subscription.fromJson({...raised.toJson(), 'currency': 'USD', 'amount': 5});
-    expect(sumInPkr(dollars.totalsBetween(DateTime(2027), DateTime(2027, 3, 31)), {'USD': 280}), 900 + 900 + 1400);
+    expect(sumHome(dollars.totalsBetween(DateTime(2027), DateTime(2027, 3, 31)), {'USD': 280}), 900 + 900 + 1400);
     final file = writeBackup((items: [raised], settings: {}));
     expect(readBackup(file).items.single.earlier, raised.earlier);
     expect(() => readBackup(file.replaceFirst('"PKR"\n', '"XXX"\n')), throwsFormatException);
@@ -710,7 +710,7 @@ void main() {
     expect(gone.spent(DateTime(2027, 2, 20)), {'PKR': 200.0});
     expect(gone.saved(DateTime(2027, 2, 20)), isEmpty);
     expect(gone.resubscribe(DateTime(2027, 2, 20)).spent(DateTime(2027, 2, 21)), {'PKR': 200.0});
-    expect(inRupees({'USD': 120}, const {}), '\$120');
+    expect(totalsText({'USD': 120}, const {}), '\$120');
   });
 
   testWidgets('cancel one from its details, find it and take it up again', (tester) async {
@@ -1214,7 +1214,7 @@ void main() {
     final plan = planReminders([sub('a', DateTime(2027, 1, 12))], DateTime(2027, 1, 12, 10));
     expect(plan.first.at, DateTime(2027, 2, 11, 9));
     expect(plan.first.title, 'a charges tomorrow');
-    expect(rupees(14249), 'Rs 14,249');
+    expect(homeMoney(14249), 'Rs 14,249');
   });
 
   test('the icon follows the name', () {
@@ -1368,7 +1368,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
-    expect(find.text('Enter the price in whole rupees.'), findsOneWidget);
+    expect(find.text('Enter the price as a whole number.'), findsOneWidget);
     await tester.enterText(find.byType(TextField).at(1), '1100');
     await tester.pump();
     await tester.tap(find.text('Save'));
@@ -1835,7 +1835,7 @@ void main() {
     });
 
     test("never turns one price or currency into another", () {
-      final got = read("name,price\na,.99\nb,\$.99\nc,1.100\nd,\"1,100/-\"\ne,CN¥5\nf,₹500\ng,AU\$ 5\nh,Rs. 40\ni,(5.00)\nj,−5\nk,CHF 10\nl,NZ\$5\nm,\uFFFD5");
+      final got = read("name,price\na,.99\nb,\$.99\nc,1.100\nd,\"1,100/-\"\ne,CN¥5\nf,₹500\ng,AU\$ 5\nh,Rs. 40\ni,(5.00)\nj,−5\nk,XQZ 10\nl,XY\$5\nm,\uFFFD5");
       expect(got.items.map((s) => (s.name, s.amount, s.currency)), [
         ("a", 0.99, "PKR"), ("b", 0.99, "USD"), ("c", 1100.0, "PKR"), ("d", 1100.0, "PKR"),
         ("e", 5.0, "CNY"), ("f", 500.0, "INR"), ("g", 5.0, "AUD"), ("h", 40.0, "PKR"),
@@ -1912,5 +1912,194 @@ void main() {
     await tester.pumpAndSettle();
     expect(opened, 'https://www.patreon.com/cw/TheRyko');
     expect(tester.takeException(), isNull);
+  });
+
+  test('the main currency carries the budget and the rates over, and a backup keeps it', () async {
+    addTearDown(() => home = 'PKR');
+    SharedPreferences.setMockInitialValues({'introSeen': true, 'budget': 2800, 'rates': '{"USD":280,"EUR":308}'});
+    final store = Store(await SharedPreferences.getInstance(), clock: () => DateTime(2027, 1, 1));
+    await store.save(sub('a', DateTime(2027, 1, 12), amount: 1400));
+    expect(await store.setHome('USD'), isNull);
+    expect(home, 'USD');
+    expect(store.budget, 10);
+    expect(store.rates['PKR'], closeTo(1 / 280, 1e-9));
+    expect(store.rates['EUR'], closeTo(1.1, 1e-9));
+    expect(store.rates.containsKey('USD'), isFalse);
+    expect(store.items.single.currency, 'PKR');
+    expect(store.monthTotal(DateTime(2027, 1)), 5);
+    expect(homeMoney(9.994), '\$9.99');
+    expect(rateText(1 / 280), '\$0.003571');
+    expect(writeCsv(store.items, store.rates, store.today), contains('Your share in USD'));
+
+    final kept = writeBackup(store.backup());
+    await store.setHome('PKR');
+    expect(store.budget, 2800);
+    await store.restore(readBackup(kept), replace: true);
+    expect(home, 'USD');
+    expect(store.budget, 10);
+    expect(Store(await SharedPreferences.getInstance()).budget, 10);
+    expect(home, 'USD');
+  });
+
+  test('fetched rates are kept in rupees, whatever is being counted in', () {
+    addTearDown(() => home = 'PKR');
+    home = 'JPY';
+    final got = parseRates('{"usd":{"pkr":280,"eur":0.8,"usd":1,"jpy":140}}');
+    expect(got['USD'], 280);
+    expect(got['JPY'], 2);
+    expect(got.containsKey('PKR'), isFalse);
+  });
+
+  testWidgets('any currency can be searched for and made the main one', (tester) async {
+    tester.view.physicalSize = const Size(360, 3600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    addTearDown(() => home = 'PKR');
+    SharedPreferences.setMockInitialValues({'introSeen': true, 'ownRates': '{"CHF":320}'});
+    final store = Store(await SharedPreferences.getInstance(), clock: () => DateTime(2027, 1, 1));
+    await tester.pumpWidget(SubieApp(store: store));
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel('Settings'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel('Main currency, PKR'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'swiss');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('CHF  Swiss franc'));
+    await tester.pumpAndSettle();
+    expect(store.items, isEmpty);
+    expect(home, 'CHF');
+    expect(find.text('Now counting in CHF.'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  test('switching there and back changes no budget and no typed rate', () async {
+    addTearDown(() => home = 'PKR');
+    SharedPreferences.setMockInitialValues({'introSeen': true, 'budget': 50000, 'ownRates': '{"USD":300}', 'rates': '{"USD":277,"IRR":0.000137,"KWD":900}'});
+    final store = Store(await SharedPreferences.getInstance(), clock: () => DateTime(2027, 1, 1));
+    for (final code in ['IRR', 'KWD', 'USD', 'PKR']) {
+      expect(await store.setHome(code), isNull);
+    }
+    expect(store.budget, 50000);
+    expect(store.ownRates, {'USD': 300.0});
+
+    await store.setHome('IRR');
+    expect(store.budget, greaterThan(100000000));
+    await store.setHome('USD');
+    await store.setOwnRate('EUR', 1.2);
+    await store.setOwnRate('KWD', 3.25);
+    expect(store.ownRates['KWD'], closeTo(3.25, 1e-9));
+    await store.setBudget(19.99);
+    expect(store.budget, 19.99);
+    await store.setHome('PKR');
+    expect(store.ownRates['USD'], closeTo(300, 1e-9));
+    expect(store.budget, 5997);
+    expect(rateText(0.0000004921), 'Rs 0.0000004921');
+  });
+
+  test('restoring another currency offline keeps the rates, and undo puts all back', () async {
+    addTearDown(() => home = 'PKR');
+    SharedPreferences.setMockInitialValues({'introSeen': true, 'budget': 4000, 'rates': '{"USD":280}'});
+    final store = Store(await SharedPreferences.getInstance(), clock: () => DateTime(2027, 1, 1));
+    await store.save(sub('a', DateTime(2027, 1, 12), amount: 500));
+    final before = store.backup();
+    await store.restore((items: before.items, settings: {...before.settings, 'currency': 'USD', 'budget': 20, 'budgetIn': 'USD'}), replace: true);
+    expect(store.budget, 20);
+    expect(store.monthTotal(DateTime(2027, 1)), 1.79);
+    await store.restore(before, replace: true);
+    expect(home, 'PKR');
+    expect(store.budget, 4000);
+    expect(store.rates['USD'], 280);
+  });
+
+  test('csv import gives a shared sign to the currency being counted in', () {
+    addTearDown(() => home = 'PKR');
+    String currencyOf(String price) => readCsv('name,price\na,$price', today: DateTime(2027, 1, 1), icon: (_) => 'other', have: const []).items.single.currency;
+    for (final (code, price, means) in [('INR', 'Rs 499', 'INR'), ('CAD', r'$9', 'CAD'), ('CNY', '¥25', 'CNY'), ('USD', '₩9900', 'KRW'), ('PKR', r'$9', 'USD')]) {
+      home = code;
+      expect(currencyOf(price), means, reason: '$price counting in $code');
+    }
+  });
+
+  test('a typed rate speaks for its own pair only, and works with nothing fetched', () async {
+    addTearDown(() => home = 'PKR');
+    SharedPreferences.setMockInitialValues({'introSeen': true, 'currency': 'USD', 'rates': '{"USD":280,"EUR":308}'});
+    var store = Store(await SharedPreferences.getInstance(), clock: () => DateTime(2027, 1, 1));
+    await store.setOwnRate('PKR', 1 / 300);
+    expect(store.rates['EUR'], closeTo(1.1, 1e-9));
+    await store.setHome('EUR');
+    expect(store.ownRates, isEmpty);
+    await store.setOwnRate('USD', 0.5);
+    await store.setOwnRate('USD', null);
+    expect(store.rates['USD'], closeTo(280 / 308, 1e-9));
+    await store.setHome('USD');
+    expect(store.ownRates.keys, ['PKR']);
+    await store.setOwnRate('PKR', null);
+    expect(store.rates['PKR'], closeTo(1 / 280, 1e-9));
+
+    SharedPreferences.setMockInitialValues({'introSeen': true, 'currency': 'USD'});
+    store = Store(await SharedPreferences.getInstance(), clock: () => DateTime(2027, 1, 1));
+    await store.setOwnRate('EUR', 1.2);
+    expect(store.rates, {'EUR': 1.2});
+  });
+
+  testWidgets('a screenshot of a payment fills the form', (tester) async {
+    tester.view.physicalSize = const Size(360, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    const channel = MethodChannel('subie/files');
+    List<Map<String, Object>>? picture;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async => call.method == 'scan' ? picture : null);
+    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null));
+    Map<String, Object> line(String text, int left, int top, int height) => {'text': text, 'left': left, 'top': top, 'right': left + 200, 'bottom': top + height};
+    SharedPreferences.setMockInitialValues({'introSeen': true, 'findLogos': false, 'ownRates': '{"USD":280}'});
+    final store = Store(await SharedPreferences.getInstance(), clock: () => DateTime(2027, 1, 7));
+    await tester.pumpWidget(SubieApp(store: store));
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel(RegExp('^Add subscription')).first);
+    await tester.pumpAndSettle();
+
+    // The picker closed, then a picture with no price on it.
+    await tester.tap(find.text('Fill from a screenshot'));
+    await tester.pumpAndSettle();
+    picture = [line('Holiday', 0, 0, 24)];
+    await tester.tap(find.text('Fill from a screenshot'));
+    await tester.pumpAndSettle();
+    expect(find.text("Couldn't find a price in that picture."), findsOneWidget);
+
+    picture = [
+      line('Netflix.com', 0, 0, 32), line('Rs. 3,078.00', 0, 80, 72), line('31 Dec 2026', 0, 200, 24),
+      line('Transaction Amount', 0, 300, 24), line('USD 10.00', 400, 300, 24),
+      line('Transaction Amount (PKR)', 0, 360, 24), line('Rs. 2,760.00', 400, 362, 24),
+      line('Visa **** 1111', 0, 420, 24),
+    ];
+    await tester.tap(find.text('Fill from a screenshot'));
+    await tester.pumpAndSettle();
+    final first = picture;
+    // Another picture with less on it leaves nothing of the first behind.
+    picture = [line('Jazz Internet', 0, 0, 32), line('PKR 1,500', 0, 80, 72)];
+    await tester.tap(find.text('Fill from a screenshot'));
+    await tester.pumpAndSettle();
+    expect(find.text('Visa ••1111'), findsNothing);
+    picture = first;
+    await tester.tap(find.text('Fill from a screenshot'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Filled in. Check the price, how often it repeats'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.bySemanticsLabel(RegExp('^(Save|Add)')).last);
+    await tester.pumpAndSettle();
+    final s = store.items.single;
+    expect((s.name, s.amount, s.currency, s.tax, s.first, s.note), ('Netflix', 10.0, 'USD', 11.52, DateTime(2026, 12, 31), 'Visa ••1111'));
+  });
+
+  test('setting a rate in one currency keeps the one typed in another', () async {
+    addTearDown(() => home = 'PKR');
+    SharedPreferences.setMockInitialValues({'introSeen': true, 'ownRates': '{"USD":300}', 'rates': '{"USD":277,"EUR":300}'});
+    final store = Store(await SharedPreferences.getInstance(), clock: () => DateTime(2027, 1, 1));
+    await store.setHome('EUR');
+    await store.setOwnRate('USD', 0.95);
+    await store.setOwnRate('USD', null);
+    await store.setHome('PKR');
+    expect(store.rates['USD'], 300);
   });
 }

@@ -12,6 +12,9 @@ import android.window.OnBackInvokedDispatcher
 import android.os.CancellationSignal
 import android.provider.DocumentsContract
 import android.view.WindowManager
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import android.net.Uri
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -126,6 +129,7 @@ class MainActivity : FlutterActivity() {
                     .putExtra(Intent.EXTRA_TITLE, call.argument<String>("name"))
                 // Any type: file apps don't always label JSON as JSON.
                 "open" -> Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*")
+                "scan" -> Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*")
                 else -> return@setMethodCallHandler result.notImplemented()
             }.addCategory(Intent.CATEGORY_OPENABLE)
             // On disk, not in memory: Android may close the app while the
@@ -133,7 +137,7 @@ class MainActivity : FlutterActivity() {
             if (call.method == "save") pending().writeText(call.argument<String>("text") ?: "")
             waiting = result
             try {
-                startActivityForResult(intent, if (call.method == "save") SAVE else OPEN)
+                startActivityForResult(intent, when (call.method) { "save" -> SAVE; "scan" -> SCAN; else -> OPEN })
             } catch (e: Exception) {
                 waiting = null
                 result.error("picker", "No file app found.", null)
@@ -279,6 +283,34 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    // Reads the words on a picture, on the phone: the picture is sent nowhere.
+    // Answers each line of text with where it stands.
+    private fun pictureChosen(resultCode: Int, data: Intent?) {
+        val result = waiting ?: return
+        waiting = null
+        val uri = data?.data
+        if (resultCode != Activity.RESULT_OK || uri == null) return result.success(null)
+        val failed = { result.error("scan", "Couldn't read that picture.", null) }
+        // Off the main thread: the picture may sit in a cloud drive.
+        Thread {
+            try {
+                val picture = InputImage.fromFilePath(this, uri)
+                val reader = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+                reader.process(picture)
+                    .addOnSuccessListener { seen ->
+                        result.success(seen.textBlocks.flatMap { it.lines }.mapNotNull { line ->
+                            line.boundingBox?.let { mapOf("text" to line.text, "left" to it.left, "top" to it.top, "right" to it.right, "bottom" to it.bottom) }
+                        })
+                    }
+                    .addOnFailureListener { failed() }
+                    .addOnCompleteListener { reader.close() }
+            } catch (e: Throwable) {
+                // Too large to hold, or not a picture after all.
+                runOnUiThread { failed() }
+            }
+        }.start()
+    }
+
     private fun read(file: Uri): ByteArray =
         contentResolver.openInputStream(file)!!.use { it.readBytes() }
 
@@ -307,6 +339,7 @@ class MainActivity : FlutterActivity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         if (requestCode == FOLDER) return folderChosen(resultCode, data)
         if (requestCode == UNLOCK) return unlocked(resultCode == Activity.RESULT_OK)
+        if (requestCode == SCAN) return pictureChosen(resultCode, data)
         if (requestCode != SAVE && requestCode != OPEN) return super.onActivityResult(requestCode, resultCode, data)
         // Null if the app was closed and started again meanwhile.
         val result = waiting
@@ -352,6 +385,7 @@ class MainActivity : FlutterActivity() {
         const val OPEN = 72
         const val UNLOCK = 73
         const val FOLDER = 74
+        const val SCAN = 75
         const val KEEPING = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
         val AUTO = Regex("subie-auto-\\d{4}-\\d{2}-\\d{2}\\.json")
         const val LIMIT = 20 * 1024 * 1024

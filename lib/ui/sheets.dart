@@ -48,7 +48,7 @@ class DaySheet extends StatelessWidget {
                       children: [
                         Text('${date == store.today ? 'Today, ' : ''}${shortDate(date)}', style: bold.copyWith(fontSize: 20)),
                         Text(
-                          '${subs.length} ${subs.length == 1 ? 'charge' : 'charges'}, ${rupees(total)}${subs.any((s) => s.lacksRate(date, date, store.rates)) ? ', some without a rate' : ''}',
+                          '${subs.length} ${subs.length == 1 ? 'charge' : 'charges'}, ${homeMoney(total)}${subs.any((s) => s.lacksRate(date, date, store.rates)) ? ', some without a rate' : ''}',
                           style: dim.copyWith(fontSize: 13, color: soft),
                         ),
                       ],
@@ -116,14 +116,14 @@ class SubSheet extends StatelessWidget {
   String _spent(Subscription s, DateTime today) {
     final totals = s.spent(today);
     final rates = store.rates;
-    final pkr = money(sumInPkr(totals, rates));
+    final pkr = money(sumHome(totals, rates));
     if (totals.length > 1) {
-      final short = totals.keys.any((c) => c != 'PKR' && !rates.containsKey(c));
+      final short = totals.keys.any((c) => c != home && !rates.containsKey(c));
       return '≈ $pkr${short ? ', some without a rate' : ''}';
     }
     final code = totals.isEmpty ? s.currency : totals.keys.first;
     final own = money(totals[code] ?? 0, code);
-    return code == 'PKR' || rates[code] == null ? own : '$own (≈ $pkr)';
+    return code == home || rates[code] == null ? own : '$own (≈ $pkr)';
   }
 
   /// " (up 22%)", when the two can be compared.
@@ -258,8 +258,8 @@ class SubSheet extends StatelessWidget {
               if (s.people > 1) ('Split between', '${s.people} people'),
               if (s.tax > 0) ('Bank charges', percent(s.tax)),
               if (s.people > 1 || s.tax > 0) (s.people > 1 ? 'Your share' : 'You pay', money(s.share, s.currency)),
-              if (s.currency != 'PKR') ...[
-                ('In rupees', store.rates[s.currency] == null ? 'No rate yet' : '≈ ${money(store.pkr(s, s.share))}'),
+              if (s.currency != home) ...[
+                ('In $home', store.rates[s.currency] == null ? 'No rate yet' : '≈ ${money(store.inHome(s, s.share))}'),
                 if (store.rates[s.currency] case final rate?) ('Rate', '1 ${s.currency} = ${rateText(rate)}'),
               ],
               (
@@ -271,8 +271,8 @@ class SubSheet extends StatelessWidget {
               ('Total spent', _spent(s, today)),
               if (s.cancelled case final d?) ...[
                 ('Cancelled', '${shortDate(d)} ${d.year}'),
-                ('Saves a year', inRupees({s.currency: s.yearly}, store.rates)),
-                ('Saved so far', inRupees(s.saved(today), store.rates)),
+                ('Saves a year', totalsText({s.currency: s.yearly}, store.rates)),
+                ('Saved so far', totalsText(s.saved(today), store.rates)),
               ] else
                 ('Reminders', reminderText(s.reminders)),
             ]),
@@ -501,14 +501,14 @@ class _InsightsState extends State<Insights> {
   Widget _sheet(BuildContext context) {
     final from = DateTime(_year);
     final to = DateTime(_year, 12, 31);
-    final groups = <String, int>{};
+    final groups = <String, num>{};
     for (final s in widget.store.shown) {
-      final t = widget.store.pkrBetween(s, from, to);
+      final t = widget.store.homeBetween(s, from, to);
       final key = switch (_by) { 'Pay with' => s.payWith, 'List' => s.list, _ => s.category };
       if (t > 0) groups[key] = (groups[key] ?? 0) + t;
     }
     final sorted = groups.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
-    final total = sorted.fold(0, (sum, e) => sum + e.value);
+    final total = sorted.fold<num>(0, (sum, e) => sum + e.value);
     final monthly = [for (var m = 1; m <= 12; m++) widget.store.monthTotal(DateTime(_year, m))];
     var peak = 0;
     for (var i = 1; i < 12; i++) {
@@ -520,7 +520,7 @@ class _InsightsState extends State<Insights> {
     final subs = active.length - trials;
     final picked = sorted.isEmpty ? null : sorted.firstWhere((e) => e.key == _picked, orElse: () => sorted.first);
     final list = widget.store.list;
-    String share(int v) => '${(v * 100 / total).round()}%';
+    String share(num v) => '${(v * 100 / total).round()}%';
 
     return Floating(
       top: 56,
@@ -580,7 +580,7 @@ class _InsightsState extends State<Insights> {
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               FittedBox(fit: BoxFit.scaleDown, child: Text(picked.key, style: bold.copyWith(fontSize: 16), maxLines: 1)),
-                              FittedBox(fit: BoxFit.scaleDown, child: Text('${rupees(picked.value)} · ${share(picked.value)}', style: dim.copyWith(fontSize: 13, fontWeight: FontWeight.w500))),
+                              FittedBox(fit: BoxFit.scaleDown, child: Text('${homeMoney(picked.value)} · ${share(picked.value)}', style: dim.copyWith(fontSize: 13, fontWeight: FontWeight.w500))),
                             ],
                           ),
                         ),
@@ -617,7 +617,7 @@ class _InsightsState extends State<Insights> {
                         ],
                         SizedBox(
                           width: math.max(94, MediaQuery.sizeOf(context).width * .28),
-                          child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerRight, child: Text(rupees(sorted[i].value), style: bold.copyWith(fontSize: 14, fontFeatures: figures))),
+                          child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerRight, child: Text(homeMoney(sorted[i].value), style: bold.copyWith(fontSize: 14, fontFeatures: figures))),
                         ),
                       ],
                     ),
@@ -634,9 +634,9 @@ class _InsightsState extends State<Insights> {
           const SizedBox(height: 12),
           Row(
             children: [
-              _card('Yearly forecast', rupees(total), total > 0 ? 'Peak: ${months[peak]}' : 'No charges'),
+              _card('Yearly forecast', homeMoney(total), total > 0 ? 'Peak: ${months[peak]}' : 'No charges'),
               const SizedBox(width: 12),
-              _card('Average month', rupees((total / 12).round()), '$subs ${subs == 1 ? 'subscription' : 'subscriptions'}'),
+              _card('Average month', homeMoney(total / 12), '$subs ${subs == 1 ? 'subscription' : 'subscriptions'}'),
             ],
           ),
         ],

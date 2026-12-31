@@ -39,7 +39,7 @@ class SubRow extends StatelessWidget {
     final cost = on == null ? (amount: sub.share, currency: sub.currency) : sub.priceOn(on!);
     final free = sub.trial && cost.amount == 0;
     final price = free ? 'Free' : money(cost.amount, cost.currency);
-    final pkr = free || cost.currency == 'PKR' ? null : inPkr(cost.amount, cost.currency, rates);
+    final pkr = free || cost.currency == home ? null : toHome(cost.amount, cost.currency, rates);
     final converted = pkr == null ? null : '≈ ${money(pkr)}';
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),

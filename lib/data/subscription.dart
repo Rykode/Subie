@@ -1,6 +1,11 @@
 /// One subscription and the days it charges.
 library;
 
+import 'dart:math';
+
+import 'currencies.dart';
+export 'currencies.dart';
+
 enum Cycle { monthly, yearly, once, custom }
 
 /// The longest custom gap between charges: ten years.
@@ -304,7 +309,7 @@ class Subscription {
 
   /// Whether something charged in the span can't be put into rupees.
   bool lacksRate(DateTime from, DateTime to, Map<String, double> rates) =>
-      totalsBetween(from, to).keys.any((c) => c != 'PKR' && !rates.containsKey(c));
+      totalsBetween(from, to).keys.any((c) => c != home && !rates.containsKey(c));
 
   Set<String> get currenciesUsed => {currency, for (final p in earlier) p.currency};
 
@@ -602,66 +607,62 @@ const months = [
 
 String shortDate(DateTime d) => '${d.day} ${months[d.month - 1].substring(0, 3)}';
 
-/// What a price can be in, and how each is written.
-const currencies = {
-  'PKR': ('Rs', 'Pakistani rupee'),
-  'USD': ('\$', 'US dollar'),
-  'EUR': ('€', 'Euro'),
-  'GBP': ('£', 'British pound'),
-  'AED': ('AED', 'UAE dirham'),
-  'SAR': ('SAR', 'Saudi riyal'),
-  'INR': ('INR', 'Indian rupee'),
-  'TRY': ('TRY', 'Turkish lira'),
-  'CNY': ('CN¥', 'Chinese yuan'),
-  'JPY': ('¥', 'Japanese yen'),
-  'CAD': ('CA\$', 'Canadian dollar'),
-  'AUD': ('A\$', 'Australian dollar'),
-};
-
 /// Far above any real rate; anything bigger is a damaged file.
-const maxRate = 1000000;
+const maxRate = 1000000000;
 
-/// Rupees for one of each other currency.
+/// The largest price or budget: a dollar is millions of some currencies.
+const maxAmount = 10000000000000;
+
+/// How much of [home] one of each other currency is.
 typedef Rates = Map<String, double>;
 
 String _grouped(String digits) => digits.replaceAllMapped(RegExp(r'(\d)(?=(\d{3})+$)'), (m) => '${m[1]},');
 
-/// "Rs 14,249", "$9.99", "AED 40".
-String money(num v, [String code = 'PKR']) {
-  final symbol = currencies[code]?.$1 ?? code;
+/// "Rs 14,249", "$9.99", "AED 40". In [home] unless told otherwise.
+String money(num v, [String? code]) {
+  final symbol = currencies[code ?? home]?.$1 ?? code ?? home;
   final parts = v.toStringAsFixed(2).split('.');
   final number = parts[1] == '00' ? _grouped(parts[0]) : '${_grouped(parts[0])}.${parts[1]}';
   return RegExp(r'[A-Za-z]$').hasMatch(symbol) ? '$symbol $number' : '$symbol$number';
 }
 
-/// To the nearest rupee.
-String rupees(num n) => money(n.round());
+/// To what [home] is counted in: whole, or hundredths.
+num inUnits(num v) => whole.contains(home) ? v.round() : (v * 100).round() / 100;
 
-/// "Rs 278.50"
-String rateText(double r) => money(r);
+String homeMoney(num n) => money(inUnits(n));
 
-/// [v] of [code] in rupees; null when there is no rate for it.
-int? inPkr(num v, String code, Rates rates) {
-  if (code == 'PKR') return v.round();
-  final rate = rates[code];
-  return rate == null ? null : (v * rate).round();
+/// A rate can be far below one, so it keeps four figures.
+String rateText(double r) {
+  if (r >= 1) return money(r);
+  final symbol = currencies[home]?.$1 ?? home;
+  // Enough places for four figures, never written with an exponent.
+  final places = (3 - (log(r) / ln10).floor()).clamp(2, 20);
+  final number = r.toStringAsFixed(places).replaceFirst(RegExp(r'\.?0+$'), '');
+  return RegExp(r'[A-Za-z]$').hasMatch(symbol) ? '$symbol $number' : '$symbol$number';
 }
 
-/// "Rs 900", or "$9.99 (≈ Rs 2,762)".
-/// Several currencies' amounts as rupees; a currency with no rate counts 0.
-int sumInPkr(Map<String, double> totals, Rates rates) =>
-    totals.entries.fold(0.0, (sum, e) => sum + (e.key == 'PKR' ? e.value : e.value * (rates[e.key] ?? 0))).round();
+/// [v] of [code] in [home]; null when there is no rate for it.
+num? toHome(num v, String code, Rates rates) {
+  if (code == home) return inUnits(v);
+  final rate = rates[code];
+  return rate == null ? null : inUnits(v * rate);
+}
 
-/// In rupees, or as it is where a rate is missing.
-String inRupees(Map<String, double> totals, Rates rates) =>
-    totals.keys.every((c) => c == 'PKR' || rates.containsKey(c))
-    ? rupees(sumInPkr(totals, rates))
+/// Several currencies' amounts as one; a currency with no rate counts 0.
+num sumHome(Map<String, double> totals, Rates rates) =>
+    inUnits(totals.entries.fold(0.0, (sum, e) => sum + (e.key == home ? e.value : e.value * (rates[e.key] ?? 0))));
+
+/// In [home], or as it is where a rate is missing.
+String totalsText(Map<String, double> totals, Rates rates) =>
+    totals.keys.every((c) => c == home || rates.containsKey(c))
+    ? homeMoney(sumHome(totals, rates))
     : totals.entries.map((e) => money(e.value, e.key)).join(' + ');
 
+/// "Rs 900", or "$9.99 (≈ Rs 2,762)".
 String priceText(Subscription s, Rates rates) {
   final own = money(s.share, s.currency);
-  final pkr = s.currency == 'PKR' ? null : inPkr(s.share, s.currency, rates);
-  final text = pkr == null ? own : '$own (≈ ${money(pkr)})';
+  final converted = s.currency == home ? null : toHome(s.share, s.currency, rates);
+  final text = converted == null ? own : '$own (≈ ${money(converted)})';
   final note = [if (s.people > 1) 'your share', if (s.tax > 0) 'with bank charges'].join(' ');
   return note.isEmpty ? text : '$text, $note';
 }

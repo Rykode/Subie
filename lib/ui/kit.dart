@@ -758,3 +758,79 @@ class _By extends Intent {
   const _By(this.by);
   final int by;
 }
+
+/// Every currency, found by its code or name. Pops the code.
+class CurrencyDialog extends StatefulWidget {
+  const CurrencyDialog({super.key, required this.current});
+
+  final String current;
+
+  @override
+  State<CurrencyDialog> createState() => _CurrencyDialogState();
+}
+
+class _CurrencyDialogState extends State<CurrencyDialog> {
+  var _typed = '';
+
+  /// The chosen one and the common ones first, until something is typed.
+  List<String> get _found {
+    final q = _typed.trim().toLowerCase();
+    if (q.isEmpty) return {widget.current, 'USD', 'EUR', 'GBP', 'PKR', 'INR', 'AED', 'SAR', ...currencies.keys}.toList();
+    bool starts(String c) => c.toLowerCase().startsWith(q);
+    final hits = [for (final e in currencies.entries) if (starts(e.key) || e.value.$2.toLowerCase().contains(q)) e.key];
+    return [...hits.where(starts), ...hits.where((c) => !starts(c))];
+  }
+
+  Widget _row(String code) {
+    final on = code == widget.current;
+    return Semantics(
+      selected: on,
+      child: Press(
+        onTap: () => Navigator.pop(context, code),
+        label: '$code, ${currencies[code]!.$2}',
+        radius: 12,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 48),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            child: ExcludeSemantics(
+              child: Row(
+                children: [
+                  Expanded(child: Text('$code  ${currencies[code]!.$2}', style: bold.copyWith(fontSize: 14, color: on ? accent : ink))),
+                  if (on) const Glyph(Glyph.check, size: 16, color: accent),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final found = _found;
+    return PuffDialog(
+      title: 'Currency',
+      head: TextField(
+        style: bold.copyWith(fontSize: 16, color: ink),
+        contextMenuBuilder: fieldMenu,
+        decoration: field(hint: 'Search currencies'),
+        onChanged: (v) => setState(() => _typed = v),
+      ),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SizedBox(
+            // Shorter where the keyboard leaves little room.
+            height: (MediaQuery.sizeOf(context).height - MediaQuery.viewInsetsOf(context).bottom - 300).clamp(96.0, 336.0),
+            child: found.isEmpty
+                ? const Center(child: Text('No currency by that name.', style: dim))
+                : ListView.builder(padding: EdgeInsets.zero, itemCount: found.length, itemBuilder: (_, i) => _row(found[i])),
+          ),
+        ],
+      ),
+      actions: [('Cancel', () => Navigator.pop(context), Kind.plain)],
+    );
+  }
+}

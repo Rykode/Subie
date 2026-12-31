@@ -49,6 +49,13 @@ android {
         }
     }
 
+    packaging {
+        jniLibs {
+            // ML Kit brings its reader for every kind of processor; releases are for arm64.
+            excludes += listOf("armeabi-v7a", "x86", "x86_64").map { "lib/$it/libmlkit_google_ocr_pipeline.so" }
+        }
+    }
+
     buildTypes {
         release {
             // The debug key until there is one of its own.
@@ -69,4 +76,6 @@ flutter {
 
 dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
+    // Reads the text on a receipt screenshot; the model ships inside the app.
+    implementation("com.google.mlkit:text-recognition:16.0.1")
 }

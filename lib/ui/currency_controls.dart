@@ -26,6 +26,14 @@ class _CurrencyControlsState extends State<CurrencyControls> {
 
   Store get store => widget.store;
 
+  Future<void> _choose() async {
+    final code = await showPuffDialog<String>(context, (_) => CurrencyDialog(current: home));
+    if (code == null || !mounted) return;
+    setState(() => _said = 'Changing…');
+    final problem = await store.setHome(code);
+    if (mounted) setState(() => _said = problem ?? 'Now counting in $home.');
+  }
+
   Future<void> _update() async {
     setState(() => _said = 'Updating…');
     final problem = await store.refreshRates();
@@ -34,13 +42,23 @@ class _CurrencyControlsState extends State<CurrencyControls> {
 
   @override
   Widget build(BuildContext context) {
-    final used = {'USD', for (final s in store.items) ...s.currenciesUsed}..remove('PKR');
+    final used = {'USD', for (final s in store.items) ...s.currenciesUsed}..remove(home);
     final rates = store.rates;
     final own = store.ownRates;
     final at = store.ratesAt;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        SettingLine(
+          'Main currency',
+          Pill(
+            label: 'Main currency, $home',
+            color: const Color(0x1FFFFFFF),
+            onTap: _choose,
+            child: Text(home, style: bold.copyWith(fontSize: 14)),
+          ),
+        ),
+        const Text('Totals and the budget are counted in it.', style: dim),
         for (final code in used)
           SettingLine(
             own.containsKey(code) ? '1 $code (yours)' : '1 $code',
@@ -76,7 +94,10 @@ class _RateDialog extends StatefulWidget {
 }
 
 class _RateDialogState extends State<_RateDialog> {
-  late final _rate = TextEditingController(text: widget.store.ownRates[widget.code]?.toString() ?? '');
+  late final _rate = TextEditingController(text: _written(widget.store.ownRates[widget.code]));
+
+  /// As the field takes it: up to eight places, no tail of zeros.
+  static String _written(double? v) => v == null ? '' : v.toStringAsFixed(12).replaceFirst(RegExp(r'\.?0+$'), '');
 
   String? _problem;
 
@@ -99,12 +120,12 @@ class _RateDialogState extends State<_RateDialog> {
 
   @override
   Widget build(BuildContext context) => PuffDialog(
-    title: 'Rupees for 1 ${widget.code}',
+    title: '$home for 1 ${widget.code}',
     content: TextField(
       controller: _rate,
       autofocus: true,
       keyboardType: const TextInputType.numberWithOptions(decimal: true),
-      inputFormatters: [decimalInput],
+      inputFormatters: [rateInput],
       style: bold.copyWith(fontSize: 16, color: ink),
       contextMenuBuilder: fieldMenu,
       decoration: field(hint: 'What your bank charges', error: _problem),
@@ -131,7 +152,16 @@ final decimalInput = TextInputFormatter.withFunction((old, next) {
   var text = next.text.trim();
   final grouped = _pasted(old, next) && _thousands.hasMatch(text);
   text = text.replaceAll(',', grouped ? '' : '.');
-  if (!RegExp(r'^\d{0,8}(\.\d{0,2})?$').hasMatch(text)) return old;
+  if (!RegExp(r'^\d{0,13}(\.\d{0,2})?$').hasMatch(text)) return old;
+  return text.length == next.text.length ? next.copyWith(text: text) : _set(text);
+});
+
+/// A rate, which can be far below one; a comma counts as the point.
+final rateInput = TextInputFormatter.withFunction((old, next) {
+  var text = next.text.trim();
+  final grouped = _pasted(old, next) && _thousands.hasMatch(text);
+  text = text.replaceAll(',', grouped ? '' : '.');
+  if (!RegExp(r'^\d{0,10}(\.\d{0,12})?$').hasMatch(text)) return old;
   return text.length == next.text.length ? next.copyWith(text: text) : _set(text);
 });
 
@@ -149,6 +179,6 @@ final wholeInput = TextInputFormatter.withFunction((old, next) {
     if (v == null) return old;
     text = '${v.round()}';
   }
-  if (!RegExp(r'^\d{0,8}$').hasMatch(text)) return old;
+  if (!RegExp(r'^\d{0,13}$').hasMatch(text)) return old;
   return text == next.text ? next : _set(text);
 });

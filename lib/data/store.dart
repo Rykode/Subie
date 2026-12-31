@@ -23,11 +23,14 @@ enum Group {
 }
 
 const maxGroupName = 24;
-const maxBudget = 100000000;
+const maxBudget = maxAmount;
 
 class Store extends ChangeNotifier {
   Store(this._prefs, {DateTime Function()? clock})
     : _clock = clock ?? DateTime.now {
+    // Before anything is counted or worded.
+    final chosen = _prefs.getString('currency');
+    home = currencies.containsKey(chosen) ? chosen! : 'PKR';
     addListener(() => unawaited(autoBackup()));
     final saved = _prefs.getString(_key);
     if (saved == null) return;
@@ -131,11 +134,45 @@ class Store extends ChangeNotifier {
     await _prefs.setBool('installed', true);
   }
 
-  /// The most to spend in a month, in rupees; 0 is no budget.
-  int get budget => _prefs.getInt('budget') ?? 0;
-  Future<void> setBudget(int v) async {
-    await _prefs.setInt('budget', v.clamp(0, maxBudget));
+  var _switch = 0;
+
+  /// Counts everything in [code] from now on. Nothing saved is rewritten: the
+  /// budget and the rates are only read differently. Returns what stopped it.
+  Future<String?> setHome(String code) async {
+    if (code == home || !currencies.containsKey(code)) return null;
+    final turn = ++_switch;
+    if (!rates.containsKey(code)) {
+      final problem = await refreshRates();
+      // Another one was picked while this one waited.
+      if (turn != _switch) return null;
+      if (problem != null) return problem;
+      if (!rates.containsKey(code)) return 'There is no rate for $code yet.';
+    }
+    home = code;
+    await _prefs.setString('currency', code);
     notifyListeners();
+    await _remind();
+    return null;
+  }
+
+  String get _budgetIn => switch (_prefs.getString('budgetIn')) { final String c when currencies.containsKey(c) => c, _ => 'PKR' };
+
+  /// The most to spend in a month, in [home]; 0 is no budget. It is kept in the
+  /// currency it was typed in.
+  num get budget {
+    final typed = _prefs.get('budget') as num? ?? 0;
+    final from = _budgetIn;
+    if (typed == 0 || from == home) return typed;
+    final rate = rates[from];
+    return rate == null ? 0 : inUnits(typed * rate);
+  }
+
+  Future<void> setBudget(num v) => _keepBudget(v, home).then((_) => notifyListeners());
+
+  Future<void> _keepBudget(num v, String code) async {
+    final most = v.clamp(0, maxBudget);
+    most == most.roundToDouble() ? await _prefs.setInt('budget', most.round()) : await _prefs.setDouble('budget', most.toDouble());
+    await _prefs.setString('budgetIn', code);
   }
 
   /// What the bank usually adds to a foreign price, in percent.
@@ -162,7 +199,7 @@ class Store extends ChangeNotifier {
     // A month of it, in rupees; one with no rate goes last.
     double cost(Subscription s) {
       final month = s.cycle == Cycle.once ? s.share : s.yearly / 12;
-      return (inPkr(month, s.currency, known) ?? -1).toDouble();
+      return (toHome(month, s.currency, known) ?? -1).toDouble();
     }
 
     if (sort == 'name') all.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
@@ -186,27 +223,27 @@ class Store extends ChangeNotifier {
     if (!askUse) return null;
     final due = [for (final s in shown) if (s.askDue(today)) s];
     if (due.isEmpty) return null;
-    return due.reduce((a, b) => sumInPkr({b.currency: b.yearly}, rates) > sumInPkr({a.currency: a.yearly}, rates) ? b : a);
+    return due.reduce((a, b) => sumHome({b.currency: b.yearly}, rates) > sumHome({a.currency: a.yearly}, rates) ? b : a);
   }
 
   /// What the charges on [date] come to, added up and then rounded.
-  int dayTotal(DateTime date) => sumInPkr(_together([for (final s in shown) s.totalsBetween(date, date)]), rates);
+  num dayTotal(DateTime date) => sumHome(_together([for (final s in shown) s.totalsBetween(date, date)]), rates);
 
   /// Records that couldn't be read when the app started; they are set aside.
   var unreadable = 0;
 
   /// Everything charging in a month against the budget, whatever list is shown.
-  int monthSpend(DateTime month) {
+  num monthSpend(DateTime month) {
     final from = DateTime(month.year, month.month);
     final to = DateTime(month.year, month.month + 1, 0);
-    return sumInPkr(_together([for (final s in _items) s.totalsBetween(from, to)]), rates);
+    return sumHome(_together([for (final s in _items) s.totalsBetween(from, to)]), rates);
   }
 
   /// Still to be charged in the next [days] days, today included.
-  int dueSoon([int days = 7]) => _left(today, DateTime(today.year, today.month, today.day + days - 1));
+  num dueSoon([int days = 7]) => _left(today, DateTime(today.year, today.month, today.day + days - 1));
 
   /// Charged from [from] to [to] and not marked paid.
-  int _left(DateTime from, DateTime to) => sumInPkr(_together(shown.map((s) {
+  num _left(DateTime from, DateTime to) => sumHome(_together(shown.map((s) {
     final paid = s.paidTo;
     final after = paid == null || paid.isBefore(from) ? from : DateTime(paid.year, paid.month, paid.day + 1);
     return s.totalsBetween(after, to);
@@ -300,25 +337,65 @@ class Store extends ChangeNotifier {
     return true;
   }
 
-  Rates _read(String key) {
+  /// What is saved under [key]: a currency's rate, or "CODE/BASE" for one
+  /// typed while counting in something other than rupees.
+  Map<String, double> _read(String key) {
     try {
       return {
         for (final e in (jsonDecode(_prefs.getString(key) ?? '{}') as Map).entries)
-          if (e.value case final num v when v > 0 && v <= maxRate && currencies.containsKey(e.key)) e.key as String: v.toDouble(),
+          if (e.value case final num v when v > 0 && v <= maxRate && _pair(e.key as String) != null) e.key as String: v.toDouble(),
       };
     } catch (_) {
       return {};
     }
   }
 
-  /// Typed by hand; these win over the online ones.
-  Rates get ownRates => _read('ownRates');
-  Rates get rates => {..._read('rates'), ...ownRates};
+  static (String, String)? _pair(String key) {
+    final at = key.split('/');
+    final (code, base) = (at.first, at.length > 1 ? at[1] : 'PKR');
+    return at.length < 3 && code != base && currencies.containsKey(code) && currencies.containsKey(base) ? (code, base) : null;
+  }
+
+  /// The fetched rates: rupees for one of each currency.
+  Rates _online() => {..._read('rates'), 'PKR': 1.0};
+
+  /// How much of [home] one of each other currency is. A typed rate speaks for
+  /// its own pair only, either way round, and needs nothing fetched.
+  Rates get rates {
+    final online = _online();
+    final mine = online[home];
+    final out = {
+      if (mine != null)
+        for (final e in online.entries)
+          if (e.key != home) e.key: e.value / mine,
+    };
+    final typed = [for (final e in _read('ownRates').entries) (_pair(e.key)!, e.value)];
+    for (final ((code, base), v) in typed) {
+      if (code == home) out[base] = 1 / v;
+    }
+    // One typed this way round wins over one turned over.
+    for (final ((code, base), v) in typed) {
+      if (base == home) out[code] = v;
+    }
+    return out;
+  }
+
+  /// Those of [rates] that were typed by hand.
+  Rates get ownRates {
+    final all = rates;
+    return {
+      for (final key in _read('ownRates').keys)
+        if (_pair(key)! case (final code, final base))
+          if (base == home) code: all[code]! else if (code == home) base: all[base]!,
+    };
+  }
+
   DateTime? get ratesAt => DateTime.tryParse(_prefs.getString('ratesAt') ?? '');
 
+  /// [rate] is in [home]; null goes back to the online one.
   Future<void> setOwnRate(String code, double? rate) async {
-    final next = ownRates;
-    rate == null ? next.remove(code) : next[code] = rate;
+    final next = _read('ownRates')..removeWhere((key, _) => _pair(key) == (code, home) || _pair(key) == (home, code));
+    if (rate != null) next[home == 'PKR' ? code : '$code/$home'] = rate;
     await _prefs.setString('ownRates', jsonEncode(next));
     notifyListeners();
     await _remind();
@@ -332,9 +409,11 @@ class Store extends ChangeNotifier {
     final fetch = onRates;
     if (fetch == null) return null;
     if (ifStale) {
-      final needed = {for (final s in _items) ...s.currenciesUsed}..remove('PKR');
+      // What has to be turned into [home]: prices, and the budget.
+      final foreign = {for (final s in _items) ...s.currenciesUsed, if ((_prefs.get('budget') ?? 0) != 0) _budgetIn}..remove(home);
       final old = ratesAt == null || now.difference(ratesAt!) > const Duration(hours: 12);
-      if (needed.isEmpty || (!old && needed.every(rates.containsKey))) return null;
+      final known = _online();
+      if (foreign.isEmpty || (!old && {...foreign, home}.every(known.containsKey))) return null;
     }
     return _fetching ??= () async {
       try {
@@ -354,16 +433,16 @@ class Store extends ChangeNotifier {
     }();
   }
 
-  /// [v] of [s]'s currency in rupees; nothing when there is no rate yet.
-  int pkr(Subscription s, num v) => inPkr(v, s.currency, rates) ?? 0;
+  /// [v] of [s]'s currency in [home]; nothing when there is no rate yet.
+  num inHome(Subscription s, num v) => toHome(v, s.currency, rates) ?? 0;
 
-  /// What [s] charges from [from] to [to], in rupees.
-  int pkrBetween(Subscription s, DateTime from, DateTime to) => sumInPkr(s.totalsBetween(from, to), rates);
+  /// What [s] charges from [from] to [to], in [home].
+  num homeBetween(Subscription s, DateTime from, DateTime to) => sumHome(s.totalsBetween(from, to), rates);
 
   /// Some price shown can't be counted in the totals yet.
   bool get missingRate {
     final known = rates;
-    return shown.any((s) => s.currenciesUsed.any((c) => c != 'PKR' && !known.containsKey(c)));
+    return shown.any((s) => s.currenciesUsed.any((c) => c != home && !known.containsKey(c)));
   }
 
   /// The saved names, and any a subscription has that isn't among them, as
@@ -533,16 +612,18 @@ class Store extends ChangeNotifier {
   Backup backup() => (
     items: items,
     settings: {
+      'currency': home,
       'remindersOn': remindersOn,
       'remindAt': remindAt,
       'defaultReminders': defaultReminders,
       'defaultPay': defaultPay,
       'findLogos': findLogos,
-      'budget': budget,
+      'budget': _prefs.get('budget') as num? ?? 0,
+      'budgetIn': _budgetIn,
       'askUse': askUse,
       'sort': sort,
       'bankTax': bankTax,
-      'ownRates': ownRates,
+      'ownRates': _read('ownRates'),
       for (final g in Group.values) g.key: groups(g),
     },
   );
@@ -585,6 +666,10 @@ class Store extends ChangeNotifier {
   }
 
   Future<void> _applySettings(Map<String, Object?> v) async {
+    // A backup from before there was a choice was in rupees.
+    final code = switch (v['currency']) { final String c when currencies.containsKey(c) => c, _ => 'PKR' };
+    home = code;
+    await _prefs.setString('currency', code);
     if (v['remindersOn'] case final bool on) await _prefs.setBool('remindersOn', on);
     if (v['remindAt'] case final int at when at >= 0 && at < 24 * 60) await _prefs.setInt('remindAt', at);
     if (v['defaultReminders'] case final List days) {
@@ -592,7 +677,9 @@ class Store extends ChangeNotifier {
     }
     if (v['defaultPay'] case final String pay when payments.contains(pay)) await _prefs.setString('defaultPay', pay);
     if (v['findLogos'] case final bool find) await _prefs.setBool('findLogos', find);
-    if (v['budget'] case final int most when most >= 0 && most <= maxBudget) await _prefs.setInt('budget', most);
+    if (v['budget'] case final num most when most >= 0 && most <= maxBudget) {
+      await _keepBudget(most, switch (v['budgetIn']) { final String c when currencies.containsKey(c) => c, _ => 'PKR' });
+    }
     if (v['bankTax'] case final num tax when tax >= 0 && tax <= maxTax) await _prefs.setDouble('bankTax', tax.toDouble());
     if (v['askUse'] case final bool ask) await _prefs.setBool('askUse', ask);
     if (v['sort'] case final String by when sorts.containsKey(by)) await _prefs.setString('sort', by);
@@ -630,16 +717,16 @@ class Store extends ChangeNotifier {
     return out;
   }
 
-  int monthTotal(DateTime month) {
+  num monthTotal(DateTime month) {
     final from = DateTime(month.year, month.month);
     final to = DateTime(month.year, month.month + 1, 0);
     final known = rates;
     // Added up first and rounded once, so shares don't drift.
-    return sumInPkr(_together([for (final s in shown) s.totalsBetween(from, to)]), known);
+    return sumHome(_together([for (final s in shown) s.totalsBetween(from, to)]), known);
   }
 
   /// Still to be charged from today to the end of [month].
-  int leftToPay(DateTime month) {
+  num leftToPay(DateTime month) {
     var from = DateTime(month.year, month.month);
     final to = DateTime(month.year, month.month + 1, 0);
     if (today.isAfter(from)) from = today;
@@ -659,8 +746,8 @@ class Store extends ChangeNotifier {
   /// Soonest charge first; paused and finished ones last.
   /// The latest first.
   List<Subscription> get cancelled => [for (final s in shown) if (s.cancelled != null) s]..sort((a, b) => b.cancelled!.compareTo(a.cancelled!));
-  int get savedAYear => cancelled.fold(0, (sum, s) => sum + sumInPkr({s.currency: s.yearly}, rates));
-  int get savedSoFar => cancelled.fold(0, (sum, s) => sum + sumInPkr(s.saved(today), rates));
+  num get savedAYear => cancelled.fold<num>(0, (sum, s) => sum + sumHome({s.currency: s.yearly}, rates));
+  num get savedSoFar => cancelled.fold<num>(0, (sum, s) => sum + sumHome(s.saved(today), rates));
 
   List<Subscription> upcoming() {
     final far = DateTime(9999);

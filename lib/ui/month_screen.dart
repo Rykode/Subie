@@ -475,7 +475,7 @@ class _MonthScreenState extends State<MonthScreen> with WidgetsBindingObserver {
             height: 62,
             child: FittedBox(
               fit: BoxFit.scaleDown,
-              child: RollingNumber(rupees(amount), style: bold.copyWith(fontSize: 50, color: ink)),
+              child: RollingNumber(homeMoney(amount), style: bold.copyWith(fontSize: 50, color: ink)),
             ),
           ),
           const SizedBox(height: 8),
@@ -503,7 +503,7 @@ class _MonthScreenState extends State<MonthScreen> with WidgetsBindingObserver {
     );
   }
 
-  Widget _summary({required bool current, required bool unknown, required bool empty, required int spend}) {
+  Widget _summary({required bool current, required bool unknown, required bool empty, required num spend}) {
     final total = store.monthTotal(_month);
     final counting = current && !unknown && !empty;
     final paid = counting ? (total - store.leftToPay(_month)).clamp(0, total) : 0;
@@ -512,10 +512,10 @@ class _MonthScreenState extends State<MonthScreen> with WidgetsBindingObserver {
     final over = spend > budget;
     final state = over ? danger : spend >= budget * .9 ? warm : ink;
     final facts = <Fact>[
-      if (counting) (value: rupees(paid), label: 'paid', color: ink),
-      if (soon > 0) (value: rupees(soon), label: 'next 7\u00a0days', color: warm),
+      if (counting) (value: homeMoney(paid), label: 'paid', color: ink),
+      if (soon > 0) (value: homeMoney(soon), label: 'next 7\u00a0days', color: warm),
       // The budget is for every list, so say so while one is on show.
-      if (budget > 0) (value: rupees((budget - spend).abs()), label: '${over ? 'over' : 'under'} budget${store.list == null ? '' : ', all lists'}', color: state),
+      if (budget > 0) (value: homeMoney((budget - spend).abs()), label: '${over ? 'over' : 'under'} budget${store.list == null ? '' : ', all lists'}', color: state),
     ];
     if (facts.isEmpty) return const SizedBox.shrink();
     // This month shows how much is paid; another, how much of the budget it takes.

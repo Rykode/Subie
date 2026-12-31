@@ -36,7 +36,6 @@ const _headings = {
 };
 
 /// The export's own, which follow from the others.
-const _derived = ['your share', 'your share in pkr'];
 
 /// Rows of cells, with quoted cells that may hold commas and line breaks.
 List<List<String>> _table(String text) {
@@ -97,7 +96,7 @@ List<List<String>> _table(String text) {
 
 /// "Rs 1,100", "$9.99", "12,50/-". Null when it is not a price, a minus or
 /// brackets included.
-double? _number(String text) {
+double? priceNumber(String text) {
   final whole = text.trim().replaceFirst(RegExp(r'[/,.]-$'), '');
   // One run of figures: "5 for 2" is not 52. A point after letters, as in
   // "Rs.500", is theirs and not a decimal one.
@@ -117,24 +116,46 @@ double? _number(String text) {
   return RegExp(r'^(\d+(\.\d+)?|\.\d+)$').hasMatch(t) ? double.parse(t) : null;
 }
 
+/// Currencies with a thousand small units, where "4.500" is four and a half.
+double? amountIn(String? code, String written, double? read) {
+  if (!const ['BHD', 'IQD', 'JOD', 'KWD', 'LYD', 'OMR', 'TND'].contains(code)) return read;
+  final found = RegExp(r'(?<![\d.,])\d{1,3}\.\d{3}(?![\d.,])').firstMatch(written);
+  return found == null || read == null ? read : double.parse(found[0]!);
+}
+
 /// How each currency may be written beside a price or in its column.
 const _marks = {
   'RS': 'PKR', '₨': 'PKR', r'$': 'USD', r'US$': 'USD', r'CA$': 'CAD', r'C$': 'CAD', r'A$': 'AUD', r'AU$': 'AUD',
   '€': 'EUR', '£': 'GBP', '¥': 'JPY', 'CN¥': 'CNY', 'RMB': 'CNY', '₹': 'INR', '₺': 'TRY', 'TL': 'TRY',
 };
 
+/// Signs that several currencies are written with.
+const _shared = {
+  'RS': {'PKR', 'INR', 'LKR', 'NPR', 'MUR', 'SCR'},
+  '₨': {'PKR', 'INR', 'LKR', 'NPR', 'MUR', 'SCR'},
+  r'$': {'AUD', 'ARS', 'BBD', 'BMD', 'BND', 'BSD', 'BZD', 'CAD', 'CLP', 'COP', 'CUP', 'DOP', 'FJD', 'GYD', 'HKD', 'JMD', 'KYD', 'LRD', 'MXN', 'NAD', 'NZD', 'SBD', 'SGD', 'SRD', 'TTD', 'TWD', 'UYU', 'XCD'},
+  '¥': {'CNY'},
+};
+
 /// The currency of what is written besides the figures; rupees for nothing,
 /// and null for one that isn't known, which must never pass as another.
-String? _currency(String written) {
+String? currencyOf(String written) {
   final mark = written.toUpperCase().replaceAll(RegExp(r'[\d\s.,()/\-−]'), '');
-  if (mark.isEmpty) return 'PKR';
-  return currencies.containsKey(mark) ? mark : _marks[mark];
+  if (mark.isEmpty) return home;
+  // "Rs", "$" or "¥" is the chosen currency's where it is written that way.
+  if (mark == currencies[home]!.$1.toUpperCase() || (_shared[mark]?.contains(home) ?? false)) return home;
+  if (currencies.containsKey(mark)) return mark;
+  if (_marks[mark] case final code?) return code;
+  for (final e in currencies.entries) {
+    if (e.value.$1.toUpperCase() == mark) return e.key;
+  }
+  return null;
 }
 
 final _slashed = RegExp(r'^(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{2}|\d{4})$');
 
 /// 2027-01-31, 31/1/2027 or 31 Jan 2027. Null when it is not a real day.
-DateTime? _date(String text, {required bool monthFirst}) {
+DateTime? dayOf(String text, {required bool monthFirst}) {
   int? y, m, d;
   if (RegExp(r'^(\d{4})-(\d{1,2})-(\d{1,2})').firstMatch(text) case final iso?) {
     (y, m, d) = (int.parse(iso[1]!), int.parse(iso[2]!), int.parse(iso[3]!));
@@ -199,7 +220,7 @@ Imported readCsv(
   if (!at.containsKey('name') || !at.containsKey('price')) throw unreadable;
   final unread = [
     for (final (i, h) in rows.first.indexed)
-      if (h.isNotEmpty && !at.containsValue(i) && !_derived.contains(heads[i])) _short(h),
+      if (h.isNotEmpty && !at.containsValue(i) && !heads[i].startsWith('your share')) _short(h),
   ];
 
   String cell(List<String> row, String key) {
@@ -250,23 +271,24 @@ Imported readCsv(
     void skip(String why) => skipped.add('${name.isEmpty ? 'Row ${n + 1}' : name}: $why');
 
     final written = cell(row, 'price');
-    final price = _number(written);
+    final price = priceNumber(written);
     final column = cell(row, 'currency');
     // Words beside the figure that are no currency, "per 3 months", say the
     // price means something else.
-    final beside = _currency(written);
+    final beside = currencyOf(written);
     final charges = cell(row, 'tax').replaceAll(RegExp(r'[%\s]'), '').replaceFirst(',', '.');
     final percent = charges.isEmpty ? null : double.tryParse(charges);
-    final currency = column.isEmpty ? beside : _currency(column);
+    final currency = column.isEmpty ? beside : currencyOf(column);
+    final amount = amountIn(currency, written, price);
     final billed = _billed(cell(row, 'billed'));
-    final date = {for (final k in dates) k: _date(cell(row, k), monthFirst: monthFirst)};
+    final date = {for (final k in dates) k: dayOf(cell(row, k), monthFirst: monthFirst)};
     final split = cell(row, 'people');
     final heads = split.isEmpty ? 1.0 : double.tryParse(split);
     final status = cell(row, 'status').toLowerCase();
     final list = group('list', cell(row, 'list'), 'Personal');
     if (name.isEmpty) {
       skip('no name');
-    } else if (price == null || price > 100000000) {
+    } else if (price == null || price > maxAmount) {
       skip('no usable price');
     } else if (currency == null) {
       skip('unknown currency "${_short(column.isEmpty ? written : column)}"');
@@ -295,7 +317,7 @@ Imported readCsv(
       final (cycle, every) = billed;
       final (next, started, counted) = (date['next'], date['started'], date['counted']);
       final pay = cell(row, 'pay').toLowerCase();
-      final tax = at.containsKey('tax') ? percent ?? 0 : (currency == 'PKR' ? 0.0 : bankTax);
+      final tax = at.containsKey('tax') ? percent ?? 0 : (currency == home ? 0.0 : bankTax);
       final note = cell(row, 'note');
       while (ids.contains('$stamp')) {
         stamp++;
@@ -305,7 +327,7 @@ Imported readCsv(
         id: '$stamp',
         name: name,
         icon: icon(name),
-        amount: price,
+        amount: amount!,
         currency: currency,
         first: first,
         cycle: cycle,

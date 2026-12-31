@@ -123,13 +123,14 @@ class SettingsScreen extends StatelessWidget {
                       'Monthly budget',
                       Builder(
                         builder: (context) => Pill(
-                          label: 'Monthly budget, ${store.budget == 0 ? 'off' : rupees(store.budget)}',
+                          label: 'Monthly budget, ${store.budget == 0 ? 'off' : homeMoney(store.budget)}',
                           color: const Color(0x1FFFFFFF),
                           onTap: () async {
-                            final v = await showPuffDialog<num>(context, (_) => NumberDialog(title: 'Monthly budget', value: store.budget, prefix: 'Rs ', hint: 'No budget'));
-                            if (v != null) await store.setBudget(v.round());
+                            final v = await showPuffDialog<num>(context, (_) => NumberDialog(title: 'Monthly budget', value: store.budget, prefix: '${currencies[home]!.$1} ', hint: 'No budget', decimal: !whole.contains(home), percent: false));
+                            // Saved untouched, it stays in the currency it was typed in.
+                            if (v != null && v != store.budget) await store.setBudget(inUnits(v));
                           },
-                          child: Text(store.budget == 0 ? 'Off' : rupees(store.budget), style: bold.copyWith(fontSize: 14)),
+                          child: Text(store.budget == 0 ? 'Off' : homeMoney(store.budget), style: bold.copyWith(fontSize: 14)),
                         ),
                       ),
                     ),

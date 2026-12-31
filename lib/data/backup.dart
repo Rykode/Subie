@@ -1,6 +1,7 @@
 /// Everything the app keeps, as one file that can move to another phone.
 library;
 
+import 'receipt.dart';
 import 'dart:convert';
 
 import 'package:flutter/services.dart';
@@ -59,15 +60,15 @@ bool _sensible(Subscription s) {
   return s.name.trim().isNotEmpty &&
       currencies.containsKey(s.currency) &&
       s.amount >= 0 &&
-      s.amount <= 100000000 &&
+      s.amount <= maxAmount &&
       date(s.first) &&
       (s.paidTo == null || date(s.paidTo!)) &&
       (s.cancelled == null || date(s.cancelled!)) &&
       (s.cardEnds == null || date(s.cardEnds!)) &&
       (s.checked == null || date(s.checked!)) &&
       s.payments.length <= maxPayments &&
-      s.payments.every((p) => date(p.charge) && currencies.containsKey(p.currency) && p.amount >= 0 && p.amount <= 100000000 * (1 + maxTax / 100)) &&
-      s.earlier.every((p) => date(p.until) && (p.first == null || date(p.first!)) && currencies.containsKey(p.currency) && p.amount >= 0 && p.amount <= 100000000 && p.tax >= 0 && p.tax <= maxTax) &&
+      s.payments.every((p) => date(p.charge) && currencies.containsKey(p.currency) && p.amount >= 0 && p.amount <= maxAmount * (1 + maxTax / 100)) &&
+      s.earlier.every((p) => date(p.until) && (p.first == null || date(p.first!)) && currencies.containsKey(p.currency) && p.amount >= 0 && p.amount <= maxAmount && p.tax >= 0 && p.tax <= maxTax) &&
       s.reminders.every((d) => d >= 0 && d <= 365) &&
       s.pauses.every((p) => date(p.from) && (p.to == null || date(p.to!)));
 }
@@ -83,7 +84,7 @@ String writeCsv(List<Subscription> items, Rates rates, DateTime today) {
 
   String day(DateTime? d) => d == null ? '' : d.toIso8601String().substring(0, 10);
   return [
-    ['Name', 'Price', 'Currency', 'Billed', 'Split between', 'Bank charges %', 'Your share', 'Your share in PKR', 'Status', 'Next payment', 'Started', 'Category', 'List', 'Pay with', 'Note', 'Counted from', 'Paused on', 'Cancelled on'],
+    ['Name', 'Price', 'Currency', 'Billed', 'Split between', 'Bank charges %', 'Your share', 'Your share in $home', 'Status', 'Next payment', 'Started', 'Category', 'List', 'Pay with', 'Note', 'Counted from', 'Paused on', 'Cancelled on'],
     for (final s in items)
       [
         s.name,
@@ -93,7 +94,7 @@ String writeCsv(List<Subscription> items, Rates rates, DateTime today) {
         s.people,
         s.tax,
         double.parse(s.share.toStringAsFixed(2)),
-        inPkr(s.share, s.currency, rates),
+        toHome(s.share, s.currency, rates),
         s.cancelled != null ? 'Cancelled' : s.paused ? 'Paused' : 'Active',
         day(s.next(today)),
         day(s.start),
@@ -137,6 +138,24 @@ Future<bool?> freshInstall() async {
   } catch (_) {
     return null;
   }
+}
+
+/// The lines of text on a picture picked from the phone, and where each
+/// stands. Null if the picker was closed without choosing.
+Future<List<Seen>?> scanPicture() async {
+  final got = await _files.invokeListMethod<Map<Object?, Object?>>('scan');
+  return got == null
+      ? null
+      : [
+          for (final m in got)
+            (
+              text: m['text'] as String,
+              left: (m['left'] as num).toDouble(),
+              top: (m['top'] as num).toDouble(),
+              right: (m['right'] as num).toDouble(),
+              bottom: (m['bottom'] as num).toDouble(),
+            ),
+        ];
 }
 
 /// Null if the picker was closed without choosing.
