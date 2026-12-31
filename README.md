@@ -52,6 +52,8 @@ flutter build apk --release --target-platform android-arm64
 
 The APK is written to `build/app/outputs/flutter-apk/app-release.apk`.
 
+The bank transfer row under Support Subie appears only when the account is given at build time: add `--dart-define=SUBIE_IBAN=<iban>`, or `--dart-define-from-file=<file.json>` with a file kept outside the repository.
+
 ### Signing
 
 Release builds use the key described in `D:/Android/signing/subie.properties`. Without that file they are signed with the debug key, which is fine for trying the app but not for keeping it: an APK signed with a different key cannot install over it.
@@ -72,6 +74,12 @@ Once, give GitHub the signing key (it goes to the repository's encrypted secrets
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File tools\set-release-secrets.ps1
+```
+
+Releases also need the account for the bank transfer row, as a secret named `SUBIE_IBAN`:
+
+```powershell
+gh secret set SUBIE_IBAN
 ```
 
 Then for each release, set `version` in `pubspec.yaml` (raise the number after `+` too), commit, push, and tag it with the same version:
