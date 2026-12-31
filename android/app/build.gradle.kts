@@ -1,7 +1,8 @@
 import java.util.Properties
 
 // The app's own signing key, made once with tools/make-signing-key.ps1.
-val keyFile = file("D:/Android/signing/subie.properties")
+// The release workflow says where its copy is.
+val keyFile = file(System.getenv("SUBIE_KEY_PROPERTIES") ?: "D:/Android/signing/subie.properties")
 val key = Properties().apply { if (keyFile.exists()) keyFile.inputStream().use { load(it) } }
 
 plugins {

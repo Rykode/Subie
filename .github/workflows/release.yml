@@ -1,0 +1,109 @@
+name: Release
+
+# Pushing a tag such as v1.0.0 builds both APKs and leaves a draft release.
+# Nothing is published until someone presses "Publish release".
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      TAG: ${{ github.ref_name }}
+      # The certificate every release has been signed with. An APK signed with
+      # any other could not install over the app.
+      CERT_SHA256: 6b4dad90761a1fff8f08c5dd5c9bca71d32a4ed1d924a59e1f1b95a42acaa8a2
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the tag matches the version
+        run: |
+          version=$(sed -n 's/^version: *\([^+[:space:]]*\).*/\1/p' pubspec.yaml)
+          if [ "$TAG" != "v$version" ]; then
+            echo "::error::Tag $TAG does not match version $version in pubspec.yaml (expected v$version)."
+            exit 1
+          fi
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          channel: stable
+          flutter-version: 3.50.4
+          cache: true
+
+      # The project asks for 8 GB, more than the runner has to spare.
+      - name: Fit Gradle to the runner
+        run: |
+          mkdir -p ~/.gradle
+          echo 'org.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g' >> ~/.gradle/gradle.properties
+
+      - run: flutter pub get
+      - run: flutter test
+
+      - name: Put the signing key in place
+        env:
+          KEYSTORE: ${{ secrets.SUBIE_KEYSTORE_BASE64 }}
+          PASSWORD: ${{ secrets.SUBIE_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE" ] || [ -z "$PASSWORD" ]; then
+            echo "::error::The signing secrets are missing. Run tools/set-release-secrets.ps1 once."
+            exit 1
+          fi
+          umask 077
+          printf '%s' "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/subie.jks"
+          printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=subie\nkeyPassword=%s\n' \
+            "$RUNNER_TEMP/subie.jks" "$PASSWORD" "$PASSWORD" > "$RUNNER_TEMP/subie.properties"
+          echo "SUBIE_KEY_PROPERTIES=$RUNNER_TEMP/subie.properties" >> "$GITHUB_ENV"
+
+      - name: Build the release APK
+        run: flutter build apk --release --target-platform android-arm64
+
+      - name: Check who signed it
+        run: |
+          apksigner=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner
+          "$apksigner" verify --print-certs build/app/outputs/flutter-apk/app-release.apk | tee certs.txt
+          if ! grep -q "SHA-256 digest: $CERT_SHA256" certs.txt; then
+            echo "::error::The release APK is not signed with Subie's own key."
+            exit 1
+          fi
+
+      - name: Remove the signing key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/subie.jks" "$RUNNER_TEMP/subie.properties"
+
+      - name: Build the debug APK
+        run: flutter build apk --debug --target-platform android-arm64
+
+      - name: Draft the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir dist
+          cp build/app/outputs/flutter-apk/app-release.apk "dist/subie-$TAG-release.apk"
+          cp build/app/outputs/flutter-apk/app-debug.apk "dist/subie-$TAG-debug.apk"
+          draft=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null || true)
+          case "$draft" in
+            true)
+              gh release upload "$TAG" dist/*.apk --repo "$GITHUB_REPOSITORY" --clobber ;;
+            false)
+              echo "::error::$TAG is already published, so its files were left alone."
+              exit 1 ;;
+            *)
+              gh release create "$TAG" dist/*.apk --repo "$GITHUB_REPOSITORY" \
+                --draft --verify-tag --title "Subie $TAG" --generate-notes ;;
+          esac

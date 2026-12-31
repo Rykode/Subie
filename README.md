@@ -64,6 +64,25 @@ powershell -ExecutionPolicy Bypass -File tools\make-signing-key.ps1
 
 The script and `android/app/build.gradle.kts` both use paths under `D:\Android`; change them to suit your machine. Keep a copy of the key and its properties file somewhere safe, and never commit them.
 
+## Releasing
+
+Pushing a version tag makes GitHub build a signed release APK and a debug APK, and attach both to a **draft** release. Nobody else sees it until you press "Publish release".
+
+Once, give GitHub the signing key (it goes to the repository's encrypted secrets):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\set-release-secrets.ps1
+```
+
+Then for each release, set `version` in `pubspec.yaml` (raise the number after `+` too), commit, push, and tag it with the same version:
+
+```sh
+git tag v1.0.0
+git push origin v1.0.0
+```
+
+The debug APK is signed with a throwaway key, so it cannot install over the release one. Uninstalling to try it erases the app's data, so back up first.
+
 ## Layout
 
 | Path | What is in it |
