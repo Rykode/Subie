@@ -32,7 +32,8 @@ String siteName(Uri link) {
 /// The same channel as the backup files (MainActivity.kt).
 const _phone = MethodChannel('subie/files');
 
-/// Which icon shortcut opened the app, once: "add", "month" or null.
+/// Which icon shortcut opened the app, once: "add", "month",
+/// "share" or null.
 Future<String?> takeShortcut() async {
   try {
     return await const MethodChannel('subie/files').invokeMethod<String>('shortcut');

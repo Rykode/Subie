@@ -26,7 +26,7 @@ class SupportCard extends StatelessWidget {
         'Donate',
         glyph: Glyph.heart,
         height: 48,
-        radius: 16,
+        radius: 8,
         fontSize: 14,
         onTap: () => openOrCopy(context, patreon),
       ),

@@ -122,7 +122,7 @@ class _BackupControlsState extends State<BackupControls> {
         children: [
           Text('Automatic backup', style: bold.copyWith(fontSize: 14)),
           const SizedBox(height: 8),
-          ActionRows(radius: 8, [_row(on ? 'Change folder' : 'Choose a folder', _chooseFolder), if (on) _row('Turn off', _stopAuto)]),
+          ActionRows(radius: 6, [_row(on ? 'Change folder' : 'Choose a folder', _chooseFolder), if (on) _row('Turn off', _stopAuto)]),
           const SizedBox(height: 8),
           Semantics(liveRegion: on, child: Text(state, style: dim)),
         ],
@@ -243,7 +243,7 @@ class _BackupControlsState extends State<BackupControls> {
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       const SizedBox(height: 8),
-      ActionRows(radius: 8, [_row('Back up', _backUp), _row('Restore', _restore), _row('Export to CSV', _export), _row('Import from CSV', _import), if (_before != null) _row('Undo restore', _undo), if (_added != null) _row('Undo import', _undoImport)]),
+      ActionRows(radius: 6, [_row('Back up', _backUp), _row('Restore', _restore), _row('Export to CSV', _export), _row('Import from CSV', _import), if (_before != null) _row('Undo restore', _undo), if (_added != null) _row('Undo import', _undoImport)]),
       const SizedBox(height: 8),
       const Text('Saves your subscriptions to a file you choose. Keep a copy somewhere other than this phone. A CSV to import needs Name and Price columns.', style: dim),
       const SizedBox(height: 16),

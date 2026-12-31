@@ -1,6 +1,8 @@
 /// Everything the app keeps, as one file that can move to another phone.
 library;
 
+import 'dart:typed_data';
+
 import 'receipt.dart';
 import 'dart:convert';
 
@@ -140,10 +142,11 @@ Future<bool?> freshInstall() async {
   }
 }
 
-/// The lines of text on a picture picked from the phone, and where each
-/// stands. Null if the picker was closed without choosing.
-Future<List<Seen>?> scanPicture() async {
-  final got = await _files.invokeListMethod<Map<Object?, Object?>>('scan');
+/// The lines of text on a picture, and where each stands: one picked from the
+/// phone, or the one [shared] to the app. Null if the picker was closed without
+/// choosing.
+Future<List<Seen>?> scanPicture({bool shared = false}) async {
+  final got = await _files.invokeListMethod<Map<Object?, Object?>>(shared ? 'shared' : 'scan');
   return got == null
       ? null
       : [
@@ -157,6 +160,9 @@ Future<List<Seen>?> scanPicture() async {
             ),
         ];
 }
+
+/// Offers a PNG to other apps.
+Future<void> shareImage(Uint8List bytes) => _files.invokeMethod<void>('shareImage', {'bytes': bytes});
 
 /// Null if the picker was closed without choosing.
 Future<String?> openFile() => _files.invokeMethod<String>('open');

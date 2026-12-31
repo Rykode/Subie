@@ -37,7 +37,7 @@ class SettingsScreen extends StatelessWidget {
           ),
           Material(
             color: card,
-            borderRadius: BorderRadius.circular(20),
+            borderRadius: BorderRadius.circular(10),
             child: Padding(
               padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
@@ -172,7 +172,7 @@ class SettingsScreen extends StatelessWidget {
                   _group(7, 'Support Subie', [const SupportCard()]),
                   Reveal(
                     index: 8,
-                    child: ActionRows(radius: 20, [
+                    child: ActionRows(radius: 10, [
                       (
                         'Show the intro again',
                         () => Navigator.push(

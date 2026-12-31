@@ -16,7 +16,10 @@ typedef Fact = ({String value, String label, Color color});
 
 /// What is paid, what is close and the budget, in one card with one bar.
 class SummaryCard extends StatelessWidget {
-  const SummaryCard({super.key, required this.facts, this.fraction, this.color = accent});
+  const SummaryCard({super.key, required this.facts, this.fraction, this.weeks, this.color = accent});
+
+  /// A colour for each week, in place of one bar filling.
+  final List<Color>? weeks;
 
   final List<Fact> facts;
 
@@ -24,36 +27,38 @@ class SummaryCard extends StatelessWidget {
   final double? fraction;
   final Color color;
 
-  Widget _fact(Fact f, {required bool wide}) {
-    final figure = bold.copyWith(fontSize: 16, color: f.color, fontFeatures: figures);
-    return MergeSemantics(
-      child: wide
-          // One run of text, so the two sit on one baseline.
-          ? Text.rich(TextSpan(children: [TextSpan(text: f.value, style: figure), TextSpan(text: '  ${f.label}', style: dim)]))
-          : Column(children: [
-              FittedBox(fit: BoxFit.scaleDown, child: Text(f.value, style: figure)),
-              Text(f.label, textAlign: TextAlign.center, style: dim),
-            ]),
-    );
-  }
+  // One run of text each, so a figure and its word sit on one line.
+  Widget _fact(Fact f) => MergeSemantics(
+    child: Text.rich(TextSpan(children: [
+      TextSpan(text: f.value, style: bold.copyWith(fontSize: 14, color: f.color, fontFeatures: figures)),
+      TextSpan(text: '  ${f.label}', style: dim),
+    ])),
+  );
 
   @override
   Widget build(BuildContext context) {
-    // Large text goes down the card, a line each, and not across it.
-    final wide = MediaQuery.textScalerOf(context).scale(16) > 20;
     return Container(
       width: double.infinity,
-      margin: const EdgeInsets.only(top: 12),
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(color: card, borderRadius: BorderRadius.circular(20)),
+      margin: const EdgeInsets.only(top: 10),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (fraction case final full?) ...[
+          if (weeks case final parts?) ...[
+            ExcludeSemantics(
+              child: Row(
+                spacing: 3,
+                children: [
+                  for (final c in parts)
+                    Expanded(child: AnimatedContainer(duration: Puff.off(context) ? Duration.zero : Puff.glide, curve: Puff.glideCurve, height: 6, decoration: BoxDecoration(color: c, borderRadius: BorderRadius.circular(3)))),
+                ],
+              ),
+            ),
+            const SizedBox(height: 8),
+          ] else if (fraction case final full?) ...[
             ClipRRect(
               borderRadius: BorderRadius.circular(4),
               child: SizedBox(
-                height: 8,
+                height: 4,
                 child: ColoredBox(
                   color: raised,
                   child: TweenAnimationBuilder<double>(
@@ -65,12 +70,10 @@ class SummaryCard extends StatelessWidget {
                 ),
               ),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 8),
           ],
-          if (wide)
-            for (final f in facts) _fact(f, wide: true)
-          else
-            Row(crossAxisAlignment: CrossAxisAlignment.start, spacing: 12, children: [for (final f in facts) Expanded(child: _fact(f, wide: false))]),
+          // A line each when they don't fit side by side.
+          Wrap(alignment: facts.length == 1 ? WrapAlignment.center : WrapAlignment.spaceBetween, spacing: 16, runSpacing: 4, children: [for (final f in facts) _fact(f)]),
         ],
       ),
     );
@@ -79,7 +82,10 @@ class SummaryCard extends StatelessWidget {
 
 /// Any month of any year, without swiping there one at a time.
 class MonthPicker extends StatefulWidget {
-  const MonthPicker({super.key, required this.shown, required this.now});
+  const MonthPicker({super.key, required this.shown, required this.now, this.costly});
+
+  /// The months of a year to mark with a dot.
+  final Set<int> Function(int year)? costly;
 
   final DateTime shown;
   final DateTime now;
@@ -90,12 +96,14 @@ class MonthPicker extends StatefulWidget {
 
 class _MonthPickerState extends State<MonthPicker> {
   late var _year = widget.shown.year;
+  final _dear = <int, Set<int>>{};
 
   void _pick(DateTime month) => Navigator.pop(context, month);
 
   Widget _month(int m) {
     final on = widget.shown == DateTime(_year, m);
     final current = widget.now.year == _year && widget.now.month == m;
+    final dear = widget.costly != null && _dear.putIfAbsent(_year, () => widget.costly!(_year)).contains(m);
     return Expanded(
       child: Padding(
         padding: const EdgeInsets.all(4),
@@ -103,14 +111,14 @@ class _MonthPickerState extends State<MonthPicker> {
           selected: on,
           child: Press(
             onTap: () => _pick(DateTime(_year, m)),
-            label: '${months[m - 1]} $_year',
-            radius: 12,
+            label: '${months[m - 1]} $_year${dear ? ', costs more than usual' : ''}',
+            radius: 8,
             child: Container(
               height: 48,
               alignment: Alignment.center,
               decoration: BoxDecoration(
                 color: on ? accent : raised,
-                borderRadius: BorderRadius.circular(12),
+                borderRadius: BorderRadius.circular(8),
                 border: current && !on ? Border.all(color: ink, width: 2) : null,
               ),
               child: ExcludeSemantics(
@@ -191,11 +199,11 @@ class NameSuggestions extends StatelessWidget {
                   child: Press(
                     onTap: () => onPick(n),
                     label: n,
-                    radius: 22,
+                    radius: 12,
                     child: Container(
                       constraints: const BoxConstraints(minHeight: 44),
                       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                      decoration: BoxDecoration(color: card, borderRadius: BorderRadius.circular(22)),
+                      decoration: BoxDecoration(color: card, borderRadius: BorderRadius.circular(12)),
                       child: ExcludeSemantics(
                         child: Row(
                           mainAxisSize: MainAxisSize.min,

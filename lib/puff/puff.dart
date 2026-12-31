@@ -129,7 +129,7 @@ class Press extends StatefulWidget {
     required this.onTap,
     required this.label,
     required this.child,
-    this.radius = 16,
+    this.radius = 8,
     this.onLongPress,
     this.shadow,
   });

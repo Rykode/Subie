@@ -84,7 +84,7 @@ List<Planned> planReminders(
       if (own.any((p) => p.at == z.at && p.charge == z.charge)) continue;
       own.add((at: z.at, title: _title(s, z.charge, z.at, name), body: body, sub: s, charge: z.charge, card: false));
     }
-    final due = [for (final d in s.chargesBetween(today, until)) if (!s.isPaid(d)) d];
+    final due = [for (final d in s.chargesBetween(today, until)) if (!s.isPaid(d) && !(d == today && s.stoppedOn(today))) d];
     // Further off than that, such as every few years: still the next one.
     bool reminds(DateTime d) => s.reminders.any((b) => DateTime(d.year, d.month, d.day - b, minute ~/ 60, minute % 60).isAfter(now));
     if (s.reminders.isNotEmpty && !due.any(reminds)) {

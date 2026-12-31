@@ -2,6 +2,8 @@ package rykode.subie
 
 import android.app.Activity
 import android.app.KeyguardManager
+import android.content.ClipData
+import androidx.core.content.FileProvider
 import android.content.Intent
 import android.hardware.biometrics.BiometricManager
 import android.hardware.biometrics.BiometricPrompt
@@ -46,6 +48,7 @@ class MainActivity : FlutterActivity() {
         shortcut = when (from.action) {
             "rykode.subie.ADD" -> "add"
             "rykode.subie.MONTH" -> "month"
+            "rykode.subie.SHARE" -> "share"
             else -> shortcut
         }
     }
@@ -112,6 +115,12 @@ class MainActivity : FlutterActivity() {
                 }
                 return@setMethodCallHandler result.success(null)
             }
+            if (call.method == "shared") {
+                val copy = File(cacheDir, ShareActivity.SHARED)
+                if (!copy.exists()) return@setMethodCallHandler result.error("scan", "Couldn't read that picture.", null)
+                return@setMethodCallHandler readPicture(Uri.fromFile(copy), result) { copy.delete() }
+            }
+            if (call.method == "shareImage") return@setMethodCallHandler shareImage(call.argument<ByteArray>("bytes")!!, result)
             if (waiting != null) return@setMethodCallHandler result.error("busy", "A file is already being picked.", null)
             if (call.method == "folder") {
                 waiting = result
@@ -290,11 +299,16 @@ class MainActivity : FlutterActivity() {
         waiting = null
         val uri = data?.data
         if (resultCode != Activity.RESULT_OK || uri == null) return result.success(null)
+        readPicture(uri, result) {}
+    }
+
+    private fun readPicture(uri: Uri, result: MethodChannel.Result, after: () -> Unit) {
         val failed = { result.error("scan", "Couldn't read that picture.", null) }
         // Off the main thread: the picture may sit in a cloud drive.
         Thread {
             try {
                 val picture = InputImage.fromFilePath(this, uri)
+                after()
                 val reader = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
                 reader.process(picture)
                     .addOnSuccessListener { seen ->
@@ -309,6 +323,25 @@ class MainActivity : FlutterActivity() {
                 runOnUiThread { failed() }
             }
         }.start()
+    }
+
+    // Hands a picture made here to whichever app is chosen.
+    private fun shareImage(bytes: ByteArray, result: MethodChannel.Result) {
+        try {
+            val file = File(cacheDir, "share/subie-recap.png")
+            file.parentFile?.mkdirs()
+            file.writeBytes(bytes)
+            val uri = FileProvider.getUriForFile(this, "$packageName.share", file)
+            val send = Intent(Intent.ACTION_SEND)
+                .setType("image/png")
+                .putExtra(Intent.EXTRA_STREAM, uri)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            send.clipData = ClipData.newRawUri("", uri)
+            startActivity(Intent.createChooser(send, null))
+            result.success(null)
+        } catch (e: Exception) {
+            result.error("share", "Couldn't share that picture.", null)
+        }
     }
 
     private fun read(file: Uri): ByteArray =

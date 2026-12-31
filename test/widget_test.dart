@@ -2,8 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:subie/data/receipt.dart';
 import 'package:subie/data/import.dart';
 import 'package:subie/puff/puff.dart';
+import 'package:subie/ui/recap.dart';
 import 'package:subie/ui/kit.dart';
 import 'package:subie/ui/qol.dart';
 import 'package:subie/data/backup.dart';
@@ -20,8 +22,8 @@ import 'package:subie/ui/form_screen.dart';
 import 'package:subie/ui/parts.dart';
 import 'package:subie/ui/service_icon.dart';
 
-Subscription sub(String id, DateTime first, {Cycle cycle = Cycle.monthly, bool trial = false, int amount = 100}) =>
-    Subscription(id: id, name: id, icon: 'netflix', amount: amount.toDouble(), first: first, cycle: cycle, trial: trial);
+Subscription sub(String id, DateTime first, {Cycle cycle = Cycle.monthly, bool trial = false, int amount = 100, String? name, String currency = 'PKR'}) =>
+    Subscription(id: id, name: name ?? id, icon: 'netflix', amount: amount.toDouble(), currency: currency, first: first, cycle: cycle, trial: trial);
 
 void main() {
   // No test goes online.
@@ -275,7 +277,59 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('a swipe on a row offers pause and edit', (tester) async {
+  testWidgets('the next charge card keeps the week, and looks past a year', (tester) async {
+    tester.view.physicalSize = const Size(360, 1200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    SharedPreferences.setMockInitialValues({'introSeen': true, 'findLogos': false, 'askUse': false});
+    final store = Store(await SharedPreferences.getInstance(), clock: () => DateTime(2027, 1, 28));
+    await store.save(sub('a', DateTime(2027, 2, 2)));
+    await store.save(sub('b', DateTime(2027, 2, 3)));
+    await tester.pumpWidget(SubieApp(store: store));
+    await tester.pumpAndSettle();
+    // Nothing is due this month, so there is no row of figures to carry the week.
+    expect(find.textContaining('in 7'), findsOneWidget);
+
+    for (final s in [...store.items]) {
+      await store.remove(s.id);
+    }
+    await store.save(Subscription(id: 'far', name: 'Domain', icon: 'other', amount: 100, first: DateTime(2028, 3, 1), cycle: Cycle.once));
+    await tester.pumpAndSettle();
+    expect(find.bySemanticsLabel(RegExp('^Next charge, Domain, ')), findsOneWidget);
+  });
+
+  test('nothing reminds of a charge paused that day', () {
+    final held = sub('a', DateTime(2027, 5, 15)).setPaused(true, DateTime(2027, 6, 15));
+    final s = Subscription.fromJson({...held.toJson(), 'reminders': [0]});
+    expect([for (final p in planReminders([s], DateTime(2027, 6, 15, 8))) p.charge], isEmpty);
+  });
+
+  test('the charge on the day of cancelling is not still to come', () async {
+    SharedPreferences.setMockInitialValues({'findLogos': false});
+    final store = Store(await SharedPreferences.getInstance(), clock: () => DateTime(2027, 1, 15));
+    await store.save(sub('a', DateTime(2026, 12, 15), amount: 500).cancel(DateTime(2027, 1, 15)));
+    await store.save(sub('b', DateTime(2027, 1, 18), amount: 10));
+    expect(store.dueSoon(), 10);
+    expect(store.leftToPay(DateTime(2027, 1)), 10);
+  });
+
+  testWidgets('a double tap on Paid pays one month', (tester) async {
+    tester.view.physicalSize = const Size(360, 1200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    SharedPreferences.setMockInitialValues({'introSeen': true, 'findLogos': false, 'askUse': false});
+    final store = Store(await SharedPreferences.getInstance(), clock: () => DateTime(2027, 1, 12));
+    await store.save(sub('a', DateTime(2027, 1, 12)));
+    await tester.pumpWidget(SubieApp(store: store));
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel('Mark a paid'));
+    await tester.pump(const Duration(milliseconds: 120));
+    await tester.tap(find.bySemanticsLabel('Mark a paid'), warnIfMissed: false);
+    await tester.pumpAndSettle();
+    expect(store.items.single.paidTo, DateTime(2027, 1, 12));
+  });
+
+  testWidgets('a swipe on a row offers paid and delete', (tester) async {
     tester.view.physicalSize = const Size(360, 1200);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -285,37 +339,35 @@ void main() {
     await store.save(sub('b', DateTime(2027, 1, 20)));
     await tester.pumpWidget(SubieApp(store: store));
     await tester.pumpAndSettle();
-    expect(find.text('Pause'), findsNothing);
+    expect(find.text('Delete'), findsNothing);
 
     Future<void> swipe(String name) async {
-      await tester.drag(find.text(name), const Offset(-200, 0));
+      await tester.drag(find.text(name).last, const Offset(-200, 0));
       await tester.pumpAndSettle();
     }
 
     await swipe('a');
     await swipe('b');
-    expect(find.text('Pause'), findsOneWidget, reason: 'one row open at a time');
+    expect(find.text('Delete'), findsOneWidget, reason: 'one row open at a time');
 
     // Tapping the open row only shuts it.
     // The name has slid off; tap what is left of the row.
     await tester.tapAt(Offset(60, tester.getCenter(find.text('b')).dy));
     await tester.pumpAndSettle();
-    expect(find.text('Pause'), findsNothing);
-    expect(find.text('Edit'), findsNothing);
+    expect(find.text('Delete'), findsNothing);
 
     await swipe('a');
-    await tester.tap(find.text('Pause'));
+    await tester.tap(find.text('Paid').last);
     await tester.pumpAndSettle();
-    expect(store.items.firstWhere((s) => s.id == 'a').paused, isTrue);
-    await swipe('a');
-    await tester.tap(find.text('Resume'));
+    final a = store.items.firstWhere((s) => s.id == 'a');
+    expect(a.isPaid(DateTime(2027, 1, 12)), isTrue);
+    await swipe('b');
+    await tester.tap(find.text('Delete'));
     await tester.pumpAndSettle();
-    expect(store.items.firstWhere((s) => s.id == 'a').paused, isFalse);
-
-    await swipe('a');
-    await tester.tap(find.text('Edit'));
+    expect([for (final s in store.items) s.id], ['a']);
+    await tester.tap(find.text('Undo').last);
     await tester.pumpAndSettle();
-    expect(find.text('Edit subscription'), findsOneWidget);
+    expect(store.items.length, 2);
     expect(tester.takeException(), isNull);
   });
 
@@ -1124,7 +1176,7 @@ void main() {
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
     expect(readBackup(writeBackup(store.backup())).items.single.note, 'Shared with Ali');
-    await tester.tap(find.text('Gym'));
+    await tester.tap(find.text('Gym').last);
     await tester.pumpAndSettle();
     expect(find.text('Shared with Ali'), findsOneWidget);
     await tester.tap(find.text('Cancel on gym.pk'));
@@ -2101,5 +2153,110 @@ void main() {
     await store.setOwnRate('USD', null);
     await store.setHome('PKR');
     expect(store.rates['USD'], 300);
+  });
+
+  testWidgets("a receipt for one you have records the payment and offers the new price", (tester) async {
+    tester.view.physicalSize = const Size(360, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    const channel = MethodChannel("subie/files");
+    Map<String, Object> line(String text, int left, int top, int height) => {"text": text, "left": left, "top": top, "right": left + 200, "bottom": top + height};
+    final picture = [
+      line("Netflix.com", 0, 0, 32), line("Rs. 3,078.00", 0, 80, 72), line("05 Jan 2027", 0, 200, 24),
+      line("Transaction Amount", 0, 300, 24), line("USD 10.00", 400, 300, 24),
+      line("Total Amount", 0, 360, 24), line("Rs. 3,078.00", 400, 360, 24),
+    ];
+    final asked = <String>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
+      asked.add(call.method);
+      return call.method == "scan" || call.method == "shared" ? picture : null;
+    });
+    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null));
+    SharedPreferences.setMockInitialValues({"introSeen": true, "findLogos": false, "ownRates": '{"USD":280}'});
+    final store = Store(await SharedPreferences.getInstance(), clock: () => DateTime(2027, 1, 7));
+    await store.save(sub("n", DateTime(2026, 10, 5), name: "Netflix", amount: 8, currency: "USD"));
+    await tester.pumpWidget(SubieApp(store: store));
+    await tester.pumpAndSettle();
+    store.shortcut.value = "share";
+    await tester.pumpAndSettle();
+    expect(asked, contains("shared"));
+    expect(find.text("You already have Netflix"), findsOneWidget);
+    await tester.tap(find.text("Record payment"));
+    await tester.pumpAndSettle();
+    expect(find.textContaining("went up by \$2"), findsOneWidget);
+    await tester.tap(find.text("Update price"));
+    await tester.pumpAndSettle();
+    final s = store.items.single;
+    expect(s.amount, 10);
+    expect(s.priceOn(DateTime(2027, 1, 5)), (amount: 3078.0, currency: "PKR"));
+    expect(s.priceOn(DateTime(2026, 12, 5)).amount, 8);
+    expect(find.text("New subscription"), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets("the recap card adds up the year so far", (tester) async {
+    SharedPreferences.setMockInitialValues({"introSeen": true});
+    final store = Store(await SharedPreferences.getInstance(), clock: () => DateTime(2027, 3, 10));
+    await store.save(sub("a", DateTime(2027, 1, 5), name: "Netflix", amount: 1000));
+    await tester.pumpWidget(MaterialApp(home: Material(child: Center(child: RecapCard(store: store, year: 2027)))));
+    expect(find.text("2027 so far"), findsOneWidget);
+    expect(find.text("Rs 3,000"), findsWidgets);
+    expect(find.text("Rs 1,000"), findsOneWidget);
+  });
+
+  testWidgets("large text cuts nothing off a subscription or its sheets", (tester) async {
+    tester.view.physicalSize = const Size(360, 740);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    SharedPreferences.setMockInitialValues({"introSeen": true, "findLogos": false});
+    final store = Store(await SharedPreferences.getInstance(), clock: () => DateTime(2027, 1, 7));
+    await store.save(sub("a", DateTime(2026, 10, 12), name: "YouTube Premium Family", amount: 123456));
+    await tester.pumpWidget(SubieApp(store: store));
+    await tester.pumpAndSettle();
+    store.opening.value = "a";
+    await tester.pumpAndSettle();
+    expect(find.text("Edit"), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets("the home screen fits a narrow phone", (tester) async {
+    tester.view.physicalSize = const Size(240, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    SharedPreferences.setMockInitialValues({"introSeen": true, "findLogos": false});
+    final store = Store(await SharedPreferences.getInstance(), clock: () => DateTime(2027, 1, 7));
+    await store.save(sub("a", DateTime(2026, 10, 12), name: "YouTube Premium Family", amount: 123456));
+    final found = <String>[];
+    final was = FlutterError.onError;
+    FlutterError.onError = (d) => found.add(d.toString());
+    await tester.pumpWidget(SubieApp(store: store));
+    await tester.pumpAndSettle();
+    FlutterError.onError = was;
+    if (found.isNotEmpty) debugPrint(found.join("\n"));
+    expect(found, isEmpty);
+  });
+
+  test("a receipt is matched, dated and priced with care", () {
+    Receipt got(String name, {double amount = 8}) => (name: name, amount: amount, currency: "USD", charged: amount, chargedIn: "USD", date: null, tax: null, estimated: false, card: null);
+    Subscription named(String name) => sub(name, DateTime(2026, 10, 5), currency: "USD", amount: 8);
+    expect(paidBy(got("Apple"), [named("Apple Music")]), isNull);
+    expect(paidBy(got("Canvas Shoes"), [named("Canva")]), isNull);
+    expect(paidBy(got("Netflix"), [named("Netflix Premium")])?.name, "Netflix Premium");
+
+    final netflix = named("Netflix");
+    expect(chargeFor(netflix, DateTime(2027, 1, 25)), DateTime(2027, 1, 5));
+    expect(chargeFor(netflix, DateTime(2026, 12, 21)), DateTime(2026, 12, 5));
+    expect(chargeFor(netflix, DateTime(2027, 1, 3)), DateTime(2027, 1, 5));
+
+    final dearer = netflix.priced(10, DateTime(2027, 1, 5), today: DateTime(2027, 1, 7));
+    expect(newPrice(dearer, got("Netflix"), DateTime(2026, 12, 5)), isNull);
+    expect(newPrice(dearer, got("Netflix", amount: 12), DateTime(2027, 1, 5)), 12);
+
+    final paid = netflix.pay(DateTime(2027, 1, 5), (amount: 3078, currency: "PKR"));
+    expect(paid.currenciesUsed, contains("PKR"));
+    final taxed = Subscription.fromJson({...paid.toJson(), "tax": 4.0}).repriced(paid);
+    expect(taxed.priceOn(DateTime(2027, 1, 5)), (amount: 3078.0, currency: "PKR"));
   });
 }

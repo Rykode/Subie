@@ -53,7 +53,7 @@ class UseCard extends StatelessWidget {
                 width: double.infinity,
                 margin: const EdgeInsets.only(top: 24),
                 padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(color: card, borderRadius: BorderRadius.circular(20)),
+                decoration: BoxDecoration(color: card, borderRadius: BorderRadius.circular(10)),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -62,7 +62,7 @@ class UseCard extends StatelessWidget {
                     const SizedBox(height: 2),
                     Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: Text(_cost(s), style: dim)),
                     const SizedBox(height: 12),
-                    ActionRows(radius: 12, [
+                    ActionRows(radius: 8, [
                       ('Yes, keep it', () => _answer(context, s, true), ink),
                       (webLink(s.cancelUrl) == null ? 'No, show it' : 'No, cancel it', () => _answer(context, s, false), danger),
                     ]),
@@ -178,7 +178,7 @@ class _PaymentHistoryState extends State<PaymentHistory> {
     return Container(
       margin: const EdgeInsets.only(top: 12),
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      decoration: BoxDecoration(color: const Color(0x14FFFFFF), borderRadius: BorderRadius.circular(16)),
+      decoration: BoxDecoration(color: const Color(0x14FFFFFF), borderRadius: BorderRadius.circular(8)),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

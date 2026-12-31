@@ -90,8 +90,17 @@ class _MonthScreenState extends State<MonthScreen> with WidgetsBindingObserver {
   int _monthsTo(DateTime to) => (to.year - _month.year) * 12 + to.month - _month.month;
 
   Future<void> _jump() async {
-    final to = await showPuffDialog<DateTime>(context, (_) => MonthPicker(shown: _month, now: store.today));
+    final to = await showPuffDialog<DateTime>(context, (_) => MonthPicker(shown: _month, now: store.today, costly: _costly));
     if (to != null && mounted) _go(_monthsTo(to));
+  }
+
+  /// The months of a year that cost clearly more than the rest of it.
+  Set<int> _costly(int year) {
+    final totals = [for (var m = 1; m <= 12; m++) store.monthTotal(DateTime(year, m))];
+    final charged = totals.where((t) => t > 0);
+    if (charged.isEmpty) return const {};
+    final usual = charged.fold<num>(0, (a, b) => a + b) / charged.length;
+    return {for (var m = 1; m <= 12; m++) if (totals[m - 1] > usual * 1.15) m};
   }
 
   Future<void> _sortBy(BuildContext anchor) async {
@@ -116,8 +125,8 @@ class _MonthScreenState extends State<MonthScreen> with WidgetsBindingObserver {
     final which = store.shortcut.value;
     if (which == null || !mounted || appLocked.value) return;
     store.shortcut.value = null;
-    if (which == 'add') {
-      openForm(context, store);
+    if (which == 'add' || which == 'share') {
+      openForm(context, store, shared: which == 'share');
     } else {
       // A half-filled form stays where it is.
       Navigator.popUntil(context, (route) => route.isFirst || route.settings.name == 'form');
@@ -208,30 +217,52 @@ class _MonthScreenState extends State<MonthScreen> with WidgetsBindingObserver {
 
   void _open(Subscription s) => _sheet((_) => SubSheet(store: store, id: s.id));
 
-  /// What a swipe on a row offers.
-  List<SwipeAction> _actions(Subscription s) => [
-    (
-      label: s.paused ? 'Resume' : 'Pause',
-      color: raised,
-      textColor: ink,
-      onTap: () {
-        // Read again: a logo may have landed since the row was built.
-        for (final now in store.items.where((e) => e.id == s.id)) {
-          store.save(now.setPaused(!now.paused, store.today));
-        }
-      },
-    ),
-    (
-      label: 'Edit',
-      color: accent,
-      textColor: onAccent,
-      onTap: () {
-        for (final now in store.items.where((e) => e.id == s.id)) {
-          Navigator.push(context, MaterialPageRoute<void>(settings: const RouteSettings(name: 'form'), builder: (_) => FormScreen(store: store, existing: now)));
-        }
-      },
-    ),
-  ];
+  /// What a swipe on a row offers: paid, when a charge is near, else pause,
+  /// and delete. Editing is in the drawer a tap away.
+  List<SwipeAction> _actions(Subscription s) {
+    final next = s.next(store.today);
+    final due = next != null && !s.isPaid(next) && next.difference(store.today).inDays <= 31;
+    return [
+      if (due)
+        (
+          label: 'Paid',
+          glyph: Glyph.check,
+          color: const Color(0xFF26382F),
+          textColor: const Color(0xFF86EFAC),
+          onTap: () {
+            store.markPaid(s.id, next);
+            showUndo('${s.name} marked paid', () => store.markUnpaid(s.id, next));
+          },
+        )
+      else
+        (
+          label: s.paused ? 'Resume' : 'Pause',
+          glyph: Glyph.upDown,
+          color: raised,
+          textColor: ink,
+          onTap: () {
+            // Read again: a logo may have landed since the row was built.
+            for (final now in store.items.where((e) => e.id == s.id)) {
+              store.save(now.setPaused(!now.paused, store.today));
+            }
+          },
+        ),
+      (
+        label: 'Delete',
+        glyph: Glyph.close,
+        color: const Color(0xFF3A2830),
+        textColor: danger,
+        onTap: () {
+          final at = store.indexOf(s.id);
+          if (at < 0) return;
+          final gone = store.items[at];
+          final mark = store.renameMark;
+          showUndo('${gone.name} deleted', () => store.putBackAll([(gone, at)], since: mark));
+          store.removeAll({gone.id});
+        },
+      ),
+    ];
+  }
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -243,6 +274,9 @@ class _MonthScreenState extends State<MonthScreen> with WidgetsBindingObserver {
           // Gone, or filtered away: no longer picked.
           _picked.retainAll({for (final s in all) s.id});
           final picking = _picked.isNotEmpty;
+          // No room for squares round the icons beside the list's name.
+          final narrow = MediaQuery.sizeOf(context).width < 340;
+          final chip = narrow ? null : card;
           return PopScope(
             // Back stops the picking before it leaves.
             canPop: !picking,
@@ -255,15 +289,16 @@ class _MonthScreenState extends State<MonthScreen> with WidgetsBindingObserver {
                 children: [
                   // The header stays put; the month scrolls under it.
                   if (picking) _pickBar(all) else Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 8, 8, 0),
+                    padding: EdgeInsets.fromLTRB(20, 8, narrow ? 8 : 20, 0),
                     child: Row(
+                      spacing: narrow ? 0 : 6,
                       children: [
                         // Takes what the buttons leave, so a long name is cut short.
                         Expanded(child: Align(alignment: Alignment.centerLeft, child: _listMenu())),
-                        IconTap(Glyph.search, 'Search', () => _sheet((_) => _Search(store: store, onOpen: _open))),
-                        IconTap(Glyph.bell, 'Reminders', () => _sheet((_) => RemindersSheet(store: store))),
-                        IconTap(Glyph.bars, 'Insights', () => _sheet((_) => Insights(store: store))),
-                        IconTap(Glyph.sliders, 'Settings', () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => SettingsScreen(store: store)))),
+                        IconTap(Glyph.search, 'Search', fill: chip, size: 20, () => _sheet((_) => _Search(store: store, onOpen: _open))),
+                        IconTap(Glyph.bell, 'Reminders', fill: chip, size: 20, () => _sheet((_) => RemindersSheet(store: store))),
+                        IconTap(Glyph.bars, 'Insights', fill: chip, size: 20, () => _sheet((_) => Insights(store: store))),
+                        IconTap(Glyph.sliders, 'Settings', fill: chip, size: 20, () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => SettingsScreen(store: store)))),
                       ],
                     ),
                   ),
@@ -282,7 +317,7 @@ class _MonthScreenState extends State<MonthScreen> with WidgetsBindingObserver {
                           Container(
                             margin: const EdgeInsets.only(top: 24),
                             padding: const EdgeInsets.all(16),
-                            decoration: BoxDecoration(color: card, borderRadius: BorderRadius.circular(20)),
+                            decoration: BoxDecoration(color: card, borderRadius: BorderRadius.circular(10)),
                             child: Text(
                               "Some saved subscriptions couldn't be read. They are set aside, not deleted. Restore a backup to get them back.",
                               style: bold.copyWith(fontSize: 14, color: danger),
@@ -290,7 +325,7 @@ class _MonthScreenState extends State<MonthScreen> with WidgetsBindingObserver {
                           ),
                         if (!picking) UseCard(store: store, onNo: (id) => _sheet((_) => SubSheet(store: store, id: id))),
                         if (all.isNotEmpty) ...[
-                          const SizedBox(height: 24),
+                          const SizedBox(height: 16),
                           // The order goes under the title when large text leaves no room.
                           SizedBox(
                             width: double.infinity,
@@ -314,7 +349,7 @@ class _MonthScreenState extends State<MonthScreen> with WidgetsBindingObserver {
                                   builder: (anchor) => Press(
                                     onTap: () => _sortBy(anchor),
                                     label: 'Sort by ${Store.sorts[store.sort]}',
-                                    radius: 12,
+                                    radius: 8,
                                     child: ExcludeSemantics(
                                       child: ConstrainedBox(
                                         constraints: const BoxConstraints(minHeight: 44),
@@ -367,7 +402,7 @@ class _MonthScreenState extends State<MonthScreen> with WidgetsBindingObserver {
                       gradient: LinearGradient(
                         begin: Alignment.topCenter,
                         end: Alignment.bottomCenter,
-                        colors: [Color(0x001C1C1E), bg],
+                        colors: [Color(0x0015171C), bg],
                         stops: [0, .7],
                       ),
                     ),
@@ -399,7 +434,7 @@ class _MonthScreenState extends State<MonthScreen> with WidgetsBindingObserver {
   Widget _listMenu() => Builder(
     builder: (anchor) => Press(
       label: 'Choose a list',
-      radius: 12,
+      radius: 8,
       onTap: () async {
         final v = await pickFrom<String>(anchor, {'': 'All lists', for (final l in store.groups(Group.list)) l: l}, current: store.list ?? '');
         if (v != null) store.list = v.isEmpty ? null : v;
@@ -448,19 +483,22 @@ class _MonthScreenState extends State<MonthScreen> with WidgetsBindingObserver {
             children: [
               IconTap(Glyph.left, 'Previous month', () => _go(-1), size: 18),
               const SizedBox(width: 8),
-              SizedBox(
-                width: 150,
-                child: Press(
-                  onTap: _jump,
-                  label: '${months[_month.month - 1]} ${_month.year}, choose a month',
-                  radius: 12,
-                  child: ExcludeSemantics(
-                    child: SizedBox(
-                      height: 44,
-                      child: Center(
-                        child: FittedBox(
-                          fit: BoxFit.scaleDown,
-                          child: Text('${months[_month.month - 1]} ${_month.year}', style: bold.copyWith(color: soft, fontSize: 14)),
+              // Narrower on a very narrow phone, so both arrows stay on screen.
+              Flexible(
+                child: SizedBox(
+                  width: 150,
+                  child: Press(
+                    onTap: _jump,
+                    label: '${months[_month.month - 1]} ${_month.year}, choose a month',
+                    radius: 8,
+                    child: ExcludeSemantics(
+                      child: SizedBox(
+                        height: 44,
+                        child: Center(
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text('${months[_month.month - 1]} ${_month.year}', style: bold.copyWith(color: soft, fontSize: 14)),
+                          ),
                         ),
                       ),
                     ),
@@ -471,39 +509,172 @@ class _MonthScreenState extends State<MonthScreen> with WidgetsBindingObserver {
               IconTap(Glyph.right, 'Next month', () => _go(1), size: 18),
             ],
           ),
-          SizedBox(
-            height: 62,
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: RollingNumber(homeMoney(amount), style: bold.copyWith(fontSize: 50, color: ink)),
-            ),
-          ),
-          const SizedBox(height: 8),
-          if (all.isEmpty && !unknown)
-            Text(store.items.isEmpty ? 'Nothing added yet' : store.shown.isEmpty ? 'Nothing in this list yet' : 'Nothing active', style: TextStyle(color: soft, fontSize: 13, fontWeight: FontWeight.w500))
-          else
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              alignment: WrapAlignment.center,
-              crossAxisAlignment: WrapCrossAlignment.center,
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(color: card, borderRadius: BorderRadius.circular(10)),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                if (chip != null)
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                    decoration: BoxDecoration(color: orange || unknown ? const Color(0xFF43301C) : const Color(0xFF1E3A2B), borderRadius: BorderRadius.circular(12)),
-                    child: Text(chip, style: TextStyle(color: orange || unknown ? const Color(0xFFFDBA74) : const Color(0xFF86EFAC), fontSize: 13, fontWeight: FontWeight.w500)),
-                  ),
-                if (after != null) Text(after, style: const TextStyle(color: soft, fontSize: 13, fontWeight: FontWeight.w500)),
+              SizedBox(
+                height: 52,
+                child: FittedBox(
+                  alignment: Alignment.centerLeft,
+                  fit: BoxFit.scaleDown,
+                  child: RollingNumber(homeMoney(amount), style: bold.copyWith(fontSize: 40, color: ink)),
+                ),
+              ),
+              const SizedBox(height: 4),
+              if (all.isEmpty && !unknown)
+                Text(store.items.isEmpty ? 'Nothing added yet' : store.shown.isEmpty ? 'Nothing in this list yet' : 'Nothing active', style: TextStyle(color: soft, fontSize: 13, fontWeight: FontWeight.w500))
+              else
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    if (chip != null)
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        decoration: BoxDecoration(color: orange || unknown ? const Color(0xFF44262A) : const Color(0xFF1E3A2B), borderRadius: BorderRadius.circular(6)),
+                        child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (chip == 'All paid') ...[const Glyph(Glyph.check, size: 12, color: Color(0xFF86EFAC)), const SizedBox(width: 6)],
+                                Flexible(child: Text(chip, style: TextStyle(color: orange || unknown ? const Color(0xFFFF9E8A) : const Color(0xFF86EFAC), fontSize: 13, fontWeight: FontWeight.w500))),
+                              ],
+                            ),
+                      ),
+                    if (after != null) Text(after, style: const TextStyle(color: soft, fontSize: 13, fontWeight: FontWeight.w500)),
+                  ],
+                ),
+              _summary(current: current, unknown: unknown, empty: empty, spend: spend, days: days),
               ],
             ),
-          _summary(current: current, unknown: unknown, empty: empty, spend: spend),
+          ),
+          if (store.items.isEmpty) _welcome(),
+          if (current) _nextCharge(unknown: unknown, empty: empty),
         ],
       ),
     );
   }
 
-  Widget _summary({required bool current, required bool unknown, required bool empty, required num spend}) {
+  /// What is charged soonest and not yet marked paid.
+  Widget _nextCharge({required bool unknown, required bool empty}) {
+    final today = store.today;
+    final due = <(DateTime, Subscription)>[];
+    for (final s in store.shown) {
+      // The charge on the day of cancelling or pausing has been taken.
+      final from = s.cancelled != null || s.paused ? DateTime(today.year, today.month, today.day + 1) : today;
+      // Most are due within the year; only the rest are looked for further on.
+      for (final years in const [1, 80]) {
+        final next = s.chargesBetween(from, DateTime(today.year + years, today.month, today.day)).where((d) => !s.isPaid(d)).firstOrNull;
+        if (next != null) {
+          due.add((next, s));
+          break;
+        }
+      }
+    }
+    if (due.isEmpty) return const SizedBox.shrink();
+    final week = store.dueSoon();
+    // No row of figures to say the week in.
+    final alone = (unknown || empty) && store.budget <= 0;
+    // Of those on one day, the dearest is named.
+    // Without a rate the bare number has to do.
+    num worth((DateTime, Subscription) e) {
+      final c = e.$2.priceOn(e.$1);
+      return toHome(c.amount, c.currency, store.rates) ?? c.amount;
+    }
+
+    due.sort((a, b) => a.$1 == b.$1 ? worth(b).compareTo(worth(a)) : a.$1.compareTo(b.$1));
+    final (day, s) = due.first;
+    final more = due.where((e) => e.$1 == day).length - 1;
+    final away = DateTime.utc(day.year, day.month, day.day).difference(DateTime.utc(today.year, today.month, today.day)).inDays;
+    final date = day.year == today.year ? shortDate(day) : '${shortDate(day)} ${day.year}';
+    // Past a year, the date says more than a count of days.
+    final how = away == 0 ? 'Today, ' : away == 1 ? 'Tomorrow, ' : away > 365 ? '' : 'In $away days, ';
+    final when = '$how$date${more > 0 ? ' and $more more' : ''}';
+    final cost = s.priceOn(day);
+    final price = s.trial && cost.amount == 0 ? 'Free' : money(cost.amount, cost.currency);
+    // Large text or a narrow screen puts the button under the name.
+    final stacked = MediaQuery.textScalerOf(context).scale(16) >= 20 || MediaQuery.sizeOf(context).width < 300;
+    // Marking paid what is months away would be a slip, not a wish.
+    final payable = away <= 31;
+    final extra = alone && week > 0 ? '${homeMoney(week)} in 7\u00a0days' : null;
+    Widget paid() => Press(
+      onTap: () {
+        // The next charge's button lands under the finger.
+        holdTaps();
+        HapticFeedback.mediumImpact();
+        store.markPaid(s.id, day);
+        showUndo('${s.name} marked paid', () => store.markUnpaid(s.id, day));
+      },
+      label: 'Mark ${s.name} paid',
+      radius: 8,
+      child: Ink(
+        height: 44,
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        decoration: BoxDecoration(color: raised, borderRadius: BorderRadius.circular(8)),
+        child: ExcludeSemantics(
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Glyph(Glyph.check, size: 16),
+              const SizedBox(width: 6),
+              Text('Paid', style: bold.copyWith(fontSize: 14)),
+            ],
+          ),
+        ),
+      ),
+    );
+    return Container(
+      margin: const EdgeInsets.only(top: 12),
+      padding: const EdgeInsets.all(8),
+      decoration: BoxDecoration(color: card, borderRadius: BorderRadius.circular(10)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Press(
+                  onTap: () => _open(s),
+                  label: 'Next charge, ${s.name}, $when, $price${extra == null ? '' : ', ${homeMoney(week)} in the next 7 days'}',
+                  radius: 8,
+                  child: ExcludeSemantics(
+                    child: Padding(
+                      padding: const EdgeInsets.all(4),
+                      child: Row(
+                        children: [
+                          ServiceIcon(s.icon, logo: s.logo, name: s.name, size: 44),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(s.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: bold.copyWith(fontSize: 16)),
+                                Text('$price, $when', style: dim.copyWith(fontSize: 13, color: away < 7 ? warm : soft)),
+                                if (extra != null) Text(extra, style: dim),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              if (payable && !stacked) ...[const SizedBox(width: 8), paid()],
+            ],
+          ),
+          if (payable && stacked) Padding(padding: const EdgeInsets.only(left: 4, top: 4), child: paid()),
+        ],
+      ),
+    );
+  }
+
+  Widget _summary({required bool current, required bool unknown, required bool empty, required num spend, required Map<int, List<Subscription>> days}) {
     final total = store.monthTotal(_month);
     final counting = current && !unknown && !empty;
     final paid = counting ? (total - store.leftToPay(_month)).clamp(0, total) : 0;
@@ -517,11 +688,57 @@ class _MonthScreenState extends State<MonthScreen> with WidgetsBindingObserver {
       // The budget is for every list, so say so while one is on show.
       if (budget > 0) (value: homeMoney((budget - spend).abs()), label: '${over ? 'over' : 'under'} budget${store.list == null ? '' : ', all lists'}', color: state),
     ];
-    if (facts.isEmpty) return const SizedBox.shrink();
+    // On its own, the week's figure goes on the next charge's card instead.
+    if (facts.isEmpty || (facts.length == 1 && soon > 0)) return const SizedBox.shrink();
     // This month shows how much is paid; another, how much of the budget it takes.
     final fraction = counting ? paid / total : budget > 0 ? spend / budget : null;
-    return SummaryCard(facts: facts, fraction: fraction, color: counting || state == ink ? accent : state);
+    return SummaryCard(facts: facts, fraction: fraction, weeks: counting ? _weeks(days) : null, color: counting || state == ink ? accent : state);
   }
+
+  /// The month a week at a time: settled, due within seven days, later, or
+  /// with nothing in it.
+  List<Color> _weeks(Map<int, List<Subscription>> days) {
+    final today = store.today;
+    final soon = DateTime(today.year, today.month, today.day + 6);
+    Color week(int i) {
+      var any = false, waiting = false;
+      for (final e in days.entries) {
+        if (((e.key - 1) ~/ 7).clamp(0, 3) != i) continue;
+        final date = DateTime(_month.year, _month.month, e.key);
+        for (final s in e.value) {
+          any = true;
+          if (date.isBefore(today) || s.isPaid(date)) continue;
+          if (!date.isAfter(soon)) return warm;
+          waiting = true;
+        }
+      }
+      return !any ? raised : waiting ? const Color(0xFF4D566B) : accent;
+    }
+    return [for (var i = 0; i < 4; i++) week(i)];
+  }
+
+  /// Before anything has been added.
+  Widget _welcome() => Container(
+    width: double.infinity,
+    margin: const EdgeInsets.only(top: 12),
+    padding: const EdgeInsets.all(16),
+    decoration: BoxDecoration(color: card, borderRadius: BorderRadius.circular(10)),
+    child: Column(
+      children: [
+        ExcludeSemantics(
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Row(
+              spacing: 8,
+              children: [for (final s in const ['netflix', 'spotify', 'cloud', 'gym']) ServiceIcon(s, size: 32)],
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        Text('Add one, or share a receipt to Subie.', textAlign: TextAlign.center, style: dim.copyWith(fontSize: 13)),
+      ],
+    ),
+  );
 
   Widget _calendar(BuildContext context) {
     final days = store.chargeDays(_month);
@@ -554,7 +771,7 @@ class _MonthScreenState extends State<MonthScreen> with WidgetsBindingObserver {
       physics: const NeverScrollableScrollPhysics(),
       children: [
         for (var i = 0; i < blanks; i++)
-          pop(i, DecoratedBox(decoration: BoxDecoration(color: blankCell, borderRadius: BorderRadius.circular(12)))),
+          pop(i, DecoratedBox(decoration: BoxDecoration(color: blankCell, borderRadius: BorderRadius.circular(8)))),
         for (var d = 1; d <= count; d++)
           pop(blanks + d - 1, _Day(
             date: DateTime(_month.year, _month.month, d),
@@ -628,7 +845,7 @@ class _Day extends StatelessWidget {
   Widget build(BuildContext context) {
     final isToday = date == today;
     // Gone by, or marked: there is nothing more to do about it.
-    final done = subs.isNotEmpty && (date.isBefore(today) || subs.every((s) => s.isPaid(date)));
+    final done = subs.isNotEmpty && (date.isBefore(today) || subs.every((s) => s.isPaid(date) || (date == today && s.stoppedOn(today))));
     final label = [
       '${date.day} ${months[date.month - 1]}',
       if (isToday) 'today',
@@ -638,7 +855,7 @@ class _Day extends StatelessWidget {
     return Press(
       onTap: onTap,
       label: label,
-      radius: 12,
+      radius: 8,
       child: ExcludeSemantics(
         child: Stack(
           fit: StackFit.expand,
@@ -647,7 +864,7 @@ class _Day extends StatelessWidget {
             Ink(
               decoration: BoxDecoration(
                 color: subs.isEmpty ? cell : Colors.transparent,
-                borderRadius: BorderRadius.circular(12),
+                borderRadius: BorderRadius.circular(8),
                 border: isToday ? Border.all(color: ink, width: 2) : null,
               ),
             ),
@@ -667,12 +884,18 @@ class _Day extends StatelessWidget {
                 ),
               ),
               if (done)
-                const Positioned(
+                Positioned(
                   left: -4,
                   top: -4,
-                  child: CircleAvatar(radius: 8, backgroundColor: accent, child: Glyph(Glyph.check, size: 12, color: onAccent)),
+                  child: Container(
+                    width: 16,
+                    height: 16,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(color: const Color(0xFF86EFAC), borderRadius: BorderRadius.circular(5)),
+                    child: const Glyph(Glyph.check, size: 11, color: bg),
+                  ),
                 ),
-              if (subs.length > 2)
+              if (subs.length > 1)
                 Positioned(
                   right: -4,
                   top: -4,
@@ -680,9 +903,9 @@ class _Day extends StatelessWidget {
                     height: 16,
                     padding: const EdgeInsets.symmetric(horizontal: 4),
                     alignment: Alignment.center,
-                    decoration: BoxDecoration(color: accent, borderRadius: BorderRadius.circular(8)),
+                    decoration: BoxDecoration(color: accent, borderRadius: BorderRadius.circular(6)),
                     child: Text(
-                      '+${subs.length - 1}',
+                      '${subs.length}',
                       textScaler: TextScaler.noScaling,
                       style: const TextStyle(color: onAccent, fontSize: 11, fontWeight: FontWeight.w600),
                     ),
@@ -704,7 +927,7 @@ class _Day extends StatelessWidget {
                     alignment: Alignment.center,
                     decoration: BoxDecoration(
                       color: Colors.white,
-                      borderRadius: BorderRadius.circular(8),
+                      borderRadius: BorderRadius.circular(6),
                       boxShadow: const [BoxShadow(color: Color(0x8C000000), blurRadius: 6, offset: Offset(0, 2))],
                     ),
                     child: Text(
@@ -742,7 +965,7 @@ class _Day extends StatelessWidget {
             // A rim in the page's colour keeps the two apart.
             child: Container(
               padding: const EdgeInsets.all(1.5),
-              decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(size * .26 + 1.5)),
+              decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(size * .18 + 1.5)),
               child: icon(subs.first, size - 1.5),
             ),
           ),
@@ -764,6 +987,13 @@ class _Search extends StatefulWidget {
 
 class _SearchState extends State<_Search> {
   var _query = '';
+  final _typed = TextEditingController();
+
+  @override
+  void dispose() {
+    _typed.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -790,13 +1020,23 @@ class _SearchState extends State<_Search> {
           const SheetTitle('Search'),
           const SizedBox(height: 8),
           TextField(
+            controller: _typed,
             autofocus: true,
             onChanged: (v) => setState(() => _query = v),
             style: bold.copyWith(fontSize: 14),
             contextMenuBuilder: fieldMenu,
-            decoration: field(hint: 'Name', icon: const Center(widthFactor: 1, heightFactor: 1, child: Glyph(Glyph.search, size: 20, color: soft))),
+            decoration: field(hint: 'Name', icon: const Center(widthFactor: 1, heightFactor: 1, child: Glyph(Glyph.search, size: 20, color: soft))).copyWith(
+              suffixIcon: asked.isEmpty
+                  ? null
+                  : IconTap(Glyph.close, 'Clear search', () {
+                      _typed.clear();
+                      setState(() => _query = '');
+                    }, size: 14),
+            ),
           ),
           const SizedBox(height: 12),
+          if (asked.isNotEmpty && found.isNotEmpty)
+            Padding(padding: const EdgeInsets.only(bottom: 8), child: Text('${found.length} of ${store.items.length}', style: dim)),
           if (found.isEmpty) const Text('No subscriptions match', style: dim),
           for (final s in found)
             SubRow(s, rates: widget.store.rates, note: rowNote(s, widget.store.today), soon: chargesSoon(s, widget.store.today), onTap: () => widget.onOpen(s)),

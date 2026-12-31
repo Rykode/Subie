@@ -11,7 +11,7 @@ import 'glyph.dart';
 import 'parts.dart';
 import 'theme.dart';
 
-const _box = Color(0xFF2A2A2D);
+const _box = Color(0xFF1F2229);
 
 /// What a dialog's button is for, which gives it its colour.
 enum Kind { main, plain, danger }
@@ -35,13 +35,13 @@ class PuffDialog extends StatelessWidget {
     a.$1,
     onTap: a.$2,
     height: 48,
-    radius: 16,
+    radius: 8,
     fontSize: 14,
-    color: a.$3 == Kind.main ? accent : raised,
+    color: switch (a.$3) { Kind.main => accent, Kind.danger => danger, Kind.plain => raised },
     textColor: switch (a.$3) {
       Kind.main => onAccent,
       Kind.plain => ink,
-      Kind.danger => danger,
+      Kind.danger => bg,
     },
   );
 
@@ -64,7 +64,7 @@ class PuffDialog extends StatelessWidget {
             label: title,
             child: Material(
               color: _box,
-              borderRadius: BorderRadius.circular(28),
+              borderRadius: BorderRadius.circular(14),
               clipBehavior: Clip.antiAlias,
               child: SingleChildScrollView(
                 padding: const EdgeInsets.all(16),
@@ -116,7 +116,7 @@ class TextTap extends StatelessWidget {
   Widget build(BuildContext context) => Press(
     onTap: onTap,
     label: text,
-    radius: 12,
+    radius: 8,
     child: ConstrainedBox(
       constraints: const BoxConstraints(minWidth: 48, minHeight: 44),
       child: Padding(
@@ -195,8 +195,8 @@ class _ToggleState extends State<Toggle> {
               width: 52,
               height: 32,
               padding: const EdgeInsets.all(4),
-              decoration: BoxDecoration(color: widget.value ? accent : raised, borderRadius: BorderRadius.circular(16)),
-              foregroundDecoration: BoxDecoration(borderRadius: BorderRadius.circular(16), border: _focused ? Border.all(color: ink, width: 2) : null),
+              decoration: BoxDecoration(color: widget.value ? accent : raised, borderRadius: BorderRadius.circular(8)),
+              foregroundDecoration: BoxDecoration(borderRadius: BorderRadius.circular(8), border: _focused ? Border.all(color: ink, width: 2) : null),
               child: AnimatedAlign(
                 duration: time,
                 curve: Puff.glideCurve,
@@ -206,7 +206,7 @@ class _ToggleState extends State<Toggle> {
                   curve: Puff.glideCurve,
                   width: _down && !off ? 28 : 24,
                   height: 24,
-                  decoration: BoxDecoration(color: widget.value ? onAccent : soft, borderRadius: BorderRadius.circular(12)),
+                  decoration: BoxDecoration(color: widget.value ? onAccent : soft, borderRadius: BorderRadius.circular(4)),
                 ),
               ),
             ),
@@ -297,7 +297,7 @@ class _Menu<T> extends PopupRoute<T> {
           child: Material(
             color: raised,
             elevation: 12,
-            borderRadius: BorderRadius.circular(20),
+            borderRadius: BorderRadius.circular(10),
             clipBehavior: Clip.antiAlias,
             child: IntrinsicWidth(
               child: SingleChildScrollView(
@@ -320,15 +320,16 @@ class _Menu<T> extends PopupRoute<T> {
                           child: Press(
                             onTap: () => Navigator.pop<T>(context, o.key),
                             label: o.value,
-                            radius: 12,
+                            radius: 8,
                             child: ConstrainedBox(
                               constraints: const BoxConstraints(minHeight: 48),
-                              child: Padding(
+                              child: Ink(
+                                decoration: BoxDecoration(color: o.key == current ? const Color(0x264C7DFF) : Colors.transparent, borderRadius: BorderRadius.circular(8)),
                                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                                 child: ExcludeSemantics(
                                   child: Row(
                                     children: [
-                                      Expanded(child: Text(o.value, style: bold.copyWith(fontSize: 14, color: o.key == current || o.key == special ? accent : ink))),
+                                      Expanded(child: Text(o.value, style: bold.copyWith(fontSize: 14, color: o.key == special ? accent : ink))),
                                       const SizedBox(width: 12),
                                       SizedBox(width: 16, child: o.key == current ? const Glyph(Glyph.check, size: 16, color: accent) : null),
                                     ],
@@ -415,7 +416,7 @@ class MenuValue<T> extends StatelessWidget {
         if (v != null && anchor.mounted) onPick(v);
       },
       label: options[value] ?? '$value',
-      radius: 12,
+      radius: 8,
       child: ConstrainedBox(
         constraints: const BoxConstraints(minHeight: 44),
         child: ExcludeSemantics(
@@ -435,8 +436,8 @@ class MenuValue<T> extends StatelessWidget {
 
 /// A filled, rounded field. The label rises inside the box, not across its edge.
 InputDecoration field({String? hint, String? label, String? error, String? prefix, String? suffix, Widget? icon}) {
-  OutlineInputBorder ring(Color color) => OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide(color: color, width: 2));
-  final box = UnderlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none);
+  OutlineInputBorder ring(Color color) => OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: color, width: 2));
+  final box = UnderlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide.none);
   return InputDecoration(
     hintText: hint,
     labelText: label,
@@ -469,7 +470,7 @@ Widget fieldMenu(BuildContext context, EditableTextState state) {
   return TextSelectionToolbar(
     anchorAbove: at.primaryAnchor,
     anchorBelow: at.secondaryAnchor ?? at.primaryAnchor,
-    toolbarBuilder: (context, child) => Material(color: raised, elevation: 8, borderRadius: BorderRadius.circular(16), clipBehavior: Clip.antiAlias, child: child),
+    toolbarBuilder: (context, child) => Material(color: raised, elevation: 8, borderRadius: BorderRadius.circular(8), clipBehavior: Clip.antiAlias, child: child),
     children: [
       for (final item in items)
         Semantics(
@@ -527,14 +528,14 @@ class _DateDialogState extends State<DateDialog> {
         child: Press(
           onTap: () => Navigator.pop(context, date),
           label: '$d ${months[date.month - 1]} ${date.year}${today ? ', today' : ''}',
-          radius: 12,
+          radius: 8,
           child: Container(
             height: 40,
             margin: const EdgeInsets.all(2),
             alignment: Alignment.center,
             decoration: BoxDecoration(
               color: on ? accent : cell,
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(8),
               border: today && !on ? Border.all(color: ink, width: 2) : null,
             ),
             child: ExcludeSemantics(
@@ -565,7 +566,7 @@ class _DateDialogState extends State<DateDialog> {
                 if (m != null && mounted) _show(m);
               },
               label: '$name, choose a month',
-              radius: 12,
+              radius: 8,
               child: SizedBox(
                 height: 44,
                 child: Center(child: ExcludeSemantics(child: FittedBox(fit: BoxFit.scaleDown, child: Text(name, style: bold.copyWith(fontSize: 16, color: ink))))),
@@ -617,12 +618,12 @@ class _TimeDialogState extends State<TimeDialog> {
       child: Press(
         onTap: () => setState(() => _hour = _hour % 12 + (pm ? 12 : 0)),
         label: name,
-        radius: 12,
+        radius: 8,
         child: Container(
           width: 56,
           height: 44,
           alignment: Alignment.center,
-          decoration: BoxDecoration(color: on ? accent : raised, borderRadius: BorderRadius.circular(12)),
+          decoration: BoxDecoration(color: on ? accent : raised, borderRadius: BorderRadius.circular(8)),
           child: ExcludeSemantics(child: FittedBox(fit: BoxFit.scaleDown, child: Text(name, style: bold.copyWith(fontSize: 14, color: on ? onAccent : ink)))),
         ),
       ),
@@ -719,7 +720,7 @@ class _WheelState extends State<_Wheel> {
         child: Stack(
           alignment: Alignment.center,
           children: [
-            Container(height: 48, decoration: BoxDecoration(color: raised, borderRadius: BorderRadius.circular(16), border: _focused ? Border.all(color: accent, width: 2) : null)),
+            Container(height: 48, decoration: BoxDecoration(color: raised, borderRadius: BorderRadius.circular(8), border: _focused ? Border.all(color: accent, width: 2) : null)),
             ListWheelScrollView.useDelegate(
               controller: _at,
               itemExtent: 48,
@@ -788,7 +789,7 @@ class _CurrencyDialogState extends State<CurrencyDialog> {
       child: Press(
         onTap: () => Navigator.pop(context, code),
         label: '$code, ${currencies[code]!.$2}',
-        radius: 12,
+        radius: 8,
         child: ConstrainedBox(
           constraints: const BoxConstraints(minHeight: 48),
           child: Padding(

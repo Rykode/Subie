@@ -78,4 +78,6 @@ dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
     // Reads the text on a receipt screenshot; the model ships inside the app.
     implementation("com.google.mlkit:text-recognition:16.0.1")
+    // For handing the recap picture to another app.
+    implementation("androidx.core:core:1.13.1")
 }

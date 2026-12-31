@@ -27,10 +27,10 @@ class CancelledRow extends StatelessWidget {
     return Press(
       onTap: () => showPuffSheet<void>(context, (_) => CancelledSheet(store: store)),
       label: 'Cancelled, $count, $saves',
-      radius: 20,
+      radius: 10,
       child: Ink(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-        decoration: BoxDecoration(color: card, borderRadius: BorderRadius.circular(20)),
+        decoration: BoxDecoration(color: card, borderRadius: BorderRadius.circular(10)),
         child: ExcludeSemantics(
           // The saving goes under the name when there is no room beside it.
           child: SizedBox(
@@ -110,10 +110,10 @@ class CancelledSheet extends StatelessWidget {
       child: Press(
         onTap: () => showPuffSheet<void>(context, (_) => SubSheet(store: store, id: s.id)),
         label: '${s.name}, $note',
-        radius: 16,
+        radius: 8,
         child: Ink(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-          decoration: BoxDecoration(color: const Color(0x12FFFFFF), borderRadius: BorderRadius.circular(16)),
+          decoration: BoxDecoration(color: const Color(0x12FFFFFF), borderRadius: BorderRadius.circular(8)),
           child: ExcludeSemantics(
             child: Row(
               children: [

@@ -18,6 +18,7 @@ import 'glyph.dart';
 import 'parts.dart';
 import 'service_icon.dart';
 import 'kit.dart';
+import 'recap.dart';
 import 'theme.dart';
 
 class DaySheet extends StatelessWidget {
@@ -135,7 +136,7 @@ class SubSheet extends StatelessWidget {
 
   Widget _group(BuildContext context, List<(String, String)> lines) => Container(
     margin: const EdgeInsets.only(top: 12),
-    decoration: BoxDecoration(color: const Color(0x14FFFFFF), borderRadius: BorderRadius.circular(16)),
+    decoration: BoxDecoration(color: const Color(0x14FFFFFF), borderRadius: BorderRadius.circular(8)),
     child: Column(
       children: [
         for (var i = 0; i < lines.length; i++)
@@ -179,32 +180,21 @@ class SubSheet extends StatelessWidget {
       final away = next == null ? 0 : DateTime.utc(next.year, next.month, next.day)
           .difference(DateTime.utc(today.year, today.month, today.day))
           .inDays;
-      // The canvas glows in the service's own colour.
-      final letter = s.logo?.isNotEmpty != true && (services[s.icon] ?? services['other']) == services['other'] ? letterOf(s.name) : '';
-      final tile = letter.isEmpty ? (services[s.icon] ?? services['other']!).tile : letterTile(letter);
-      final hue = tile.computeLuminance() > .8 || tile.computeLuminance() < .01
-          ? const Color(0xFFB91C1C)
-          : tile;
       return Floating(
         top: 96,
-        color: const Color(0xFF262628),
-        gradient: RadialGradient(
-          center: Alignment.topCenter,
-          radius: 1.2,
-          colors: [
-            Color.lerp(const Color(0xFF262628), hue, .5)!,
-            Color.lerp(const Color(0xFF262628), hue, .2)!,
-            const Color(0xFF262628),
-          ],
-          stops: const [0, .45, 1],
-        ),
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
         child: Column(
           children: [
             const Grip(),
             const SizedBox(height: 12),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            // Edit moves to a line of its own when text is too large to share one.
+            SizedBox(
+              width: double.infinity,
+              child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              spacing: 8,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 if (s.cancelled != null || (next == null && !s.paused))
                   Text(s.cancelled != null ? 'Cancelled' : 'Ended', style: bold.copyWith(fontSize: 14))
@@ -222,6 +212,7 @@ class SubSheet extends StatelessWidget {
                       }
                     },
                     child: Row(
+                      mainAxisSize: MainAxisSize.min,
                       children: [
                         Container(
                           width: 8,
@@ -236,23 +227,90 @@ class SubSheet extends StatelessWidget {
                     ),
                   ),
                 ),
-                Pill(
-                  label: 'Edit',
-                  color: const Color(0x1FFFFFFF),
-                  onTap: () => Navigator.push(
-                    context,
-                    MaterialPageRoute<void>(settings: const RouteSettings(name: 'form'), builder: (_) => FormScreen(store: store, existing: s)),
+              ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            // The price drops to its own line rather than squeeze the name.
+            SizedBox(
+              width: double.infinity,
+              child: Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 12,
+                runSpacing: 4,
+                children: [
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      ServiceIcon(s.icon, logo: s.logo, name: s.name, size: 52),
+                      const SizedBox(width: 12),
+                      Flexible(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(s.name, style: bold.copyWith(fontSize: 20)),
+                            Text(s.trial && next != null && next == s.first ? '${cycleName(s)} · trial ends ${shortDate(next)}' : cycleName(s), style: const TextStyle(color: pale, fontSize: 13, fontWeight: FontWeight.w500)),
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
-                  child: Text('Edit', style: bold.copyWith(fontSize: 14)),
+                  Text(money(s.share, s.currency), style: bold.copyWith(fontSize: 24, fontFeatures: figures)),
+                ],
+              ),
+            ),
+            // More room when the date pill stands above its button.
+            SizedBox(height: next != null && !s.isPaid(next) ? 20 : 12),
+            Row(
+              children: [
+                if (next != null) ...[
+                  Expanded(
+                    child: s.isPaid(next)
+                        ? BigButton('Mark as not paid', height: 48, fontSize: 14, color: raised, textColor: ink, onTap: () => store.markUnpaid(s.id, next))
+                        // The date rides the button's top edge, so the words never grow.
+                        : Stack(
+                            clipBehavior: Clip.none,
+                            alignment: Alignment.topCenter,
+                            fit: StackFit.passthrough,
+                            children: [
+                              BigButton('Mark paid', said: 'Mark ${shortDate(next)} as paid', height: 48, fontSize: 14, glyph: Glyph.check, onTap: () {
+                            HapticFeedback.mediumImpact();
+                            store.markPaid(s.id, next);
+                          }),
+                              Positioned(
+                                top: -10,
+                                // It says nothing the button doesn't, and takes no taps from it.
+                                child: IgnorePointer(
+                                  child: ExcludeSemantics(
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                      decoration: BoxDecoration(color: ink, borderRadius: BorderRadius.circular(6)),
+                                      child: Text(shortDate(next), style: bold.copyWith(fontSize: 11, color: bg)),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                  ),
+                  const SizedBox(width: 8),
+                ],
+                Expanded(
+                  child: BigButton(
+                    'Edit',
+                    height: 48,
+                    fontSize: 14,
+                    color: raised,
+                    textColor: ink,
+                    onTap: () => Navigator.push(
+                      context,
+                      MaterialPageRoute<void>(settings: const RouteSettings(name: 'form'), builder: (_) => FormScreen(store: store, existing: s)),
+                    ),
+                  ),
                 ),
               ],
             ),
-            const SizedBox(height: 12),
-            ServiceIcon(s.icon, logo: s.logo, name: s.name, size: 72),
-            const SizedBox(height: 12),
-            Text(s.name, style: bold.copyWith(fontSize: 20), textAlign: TextAlign.center),
-            Text(s.trial && next != null && next == s.first ? '${cycleName(s)} · trial ends ${shortDate(next)}' : cycleName(s), textAlign: TextAlign.center, style: const TextStyle(color: pale, fontSize: 14, fontWeight: FontWeight.w500)),
-            const SizedBox(height: 8),
             _group(context, [
               ('Amount', money(s.amount, s.currency)),
               if (s.people > 1) ('Split between', '${s.people} people'),
@@ -296,18 +354,11 @@ class SubSheet extends StatelessWidget {
                 width: double.infinity,
                 margin: const EdgeInsets.only(top: 12),
                 padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(color: const Color(0x14FFFFFF), borderRadius: BorderRadius.circular(16)),
+                decoration: BoxDecoration(color: const Color(0x14FFFFFF), borderRadius: BorderRadius.circular(8)),
                 child: Text(s.note, style: bold.copyWith(fontSize: 14)),
               ),
             const SizedBox(height: 12),
             ActionRows([
-              if (next != null)
-                s.isPaid(next)
-                    ? ('Mark as not paid', () => store.markUnpaid(s.id, next), ink)
-                    : ('Mark ${shortDate(next)} as paid', () {
-                        HapticFeedback.mediumImpact();
-                        store.markPaid(s.id, next);
-                      }, ink),
               if (webLink(s.cancelUrl) case final link?) ('Cancel on ${siteName(link)}', () => openOrCopy(context, link), danger),
               ('Duplicate', () => openForm(context, store, copy: s), ink),
               if (s.cancelled != null || s.cycle != Cycle.once)
@@ -401,7 +452,7 @@ class RemindersSheet extends StatelessWidget {
             const Grip(),
             const SizedBox(height: 8),
             const SheetTitle('Reminders'),
-            NotificationControls(store: store, radius: 16),
+            NotificationControls(store: store, radius: 8),
             const SizedBox(height: 16),
             Text('Coming up', style: bold.copyWith(fontSize: 16)),
             const SizedBox(height: 8),
@@ -463,7 +514,7 @@ class _InsightsState extends State<Insights> {
   Widget _card(String title, String value, String note) => Expanded(
     child: Container(
       padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(color: const Color(0x14FFFFFF), borderRadius: BorderRadius.circular(16)),
+      decoration: BoxDecoration(color: const Color(0x14FFFFFF), borderRadius: BorderRadius.circular(8)),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -524,7 +575,7 @@ class _InsightsState extends State<Insights> {
 
     return Floating(
       top: 56,
-      color: const Color(0xFF262628),
+      color: const Color(0xFF1C1F25),
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -600,10 +651,10 @@ class _InsightsState extends State<Insights> {
                   button: true,
                   child: InkWell(
                   onTap: () => setState(() => _picked = sorted[i].key),
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: BorderRadius.circular(8),
                   child: Ink(
                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-                    decoration: BoxDecoration(color: sorted[i].key == picked.key ? const Color(0x14FFFFFF) : null, borderRadius: BorderRadius.circular(12)),
+                    decoration: BoxDecoration(color: sorted[i].key == picked.key ? const Color(0x14FFFFFF) : null, borderRadius: BorderRadius.circular(8)),
                     child: Row(
                       children: [
                         Container(width: 10, height: 10, decoration: BoxDecoration(color: _hues[i % _hues.length], shape: BoxShape.circle)),
@@ -632,6 +683,8 @@ class _InsightsState extends State<Insights> {
           ],
           const Spacer(),
           const SizedBox(height: 12),
+          if (picked != null && _year <= today.year)
+            Center(child: TextTap('Share a $_year recap', onTap: () => showRecap(context, widget.store, _year))),
           Row(
             children: [
               _card('Yearly forecast', homeMoney(total), total > 0 ? 'Peak: ${months[peak]}' : 'No charges'),

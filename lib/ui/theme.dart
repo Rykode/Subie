@@ -3,20 +3,20 @@ library;
 
 import 'package:flutter/material.dart';
 
-const bg = Color(0xFF1C1C1E);
-const card = Color(0xFF2C2C2E);
-const raised = Color(0xFF38383B);
-const cell = Color(0xFF262628);
-const blankCell = Color(0xFF222224);
-const ink = Color(0xFFF5F5F7);
-const soft = Color(0xFFA1A1A8);
+const bg = Color(0xFF15171C);
+const card = Color(0xFF1F2229);
+const raised = Color(0xFF2C303A);
+const cell = Color(0xFF1C1F25);
+const blankCell = Color(0xFF191B20);
+const ink = Color(0xFFEDF2FF);
+const soft = Color(0xFF8B93A8);
 /// The names on rows, between [ink] and [soft].
-const pale = Color(0xFFC4C4CA);
-const accent = Color(0xFF5EEAD4);
-const danger = Color(0xFFFFB4AB);
-const onAccent = Color(0xFF10201D);
+const pale = Color(0xFFB4BDD1);
+const accent = Color(0xFF4C7DFF);
+const danger = Color(0xFFFF8FA3);
+const onAccent = Color(0xFFFFFFFF);
 /// Close, but nothing wrong.
-const warm = Color(0xFFFDBA74);
+const warm = Color(0xFFFF9E8A);
 
 const font = 'Rubik';
 /// Figures all one width, for columns of amounts. Not for running text: it
@@ -36,5 +36,5 @@ final theme = ThemeData(
     onSurface: ink,
   ),
   splashFactory: InkRipple.splashFactory,
-  textSelectionTheme: const TextSelectionThemeData(cursorColor: accent, selectionColor: Color(0x555EEAD4), selectionHandleColor: accent),
+  textSelectionTheme: const TextSelectionThemeData(cursorColor: accent, selectionColor: Color(0x554C7DFF), selectionHandleColor: accent),
 );

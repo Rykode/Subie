@@ -118,9 +118,10 @@ class Subscription {
   Subscription markUsed(DateTime today) => Subscription.fromJson({...toJson(), 'checked': today.toIso8601String()});
 
   /// Marked paid up to [charge], with what it cost written down.
-  Subscription pay(DateTime charge) {
+  /// [paid] is what a receipt shows left the account, for this person's part.
+  Subscription pay(DateTime charge, [({double amount, String currency})? paid]) {
     final d = day(charge);
-    final cost = _listPrice(d);
+    final cost = paid ?? _listPrice(d);
     final kept = [for (final p in payments) if (p.charge != d) p, (charge: d, amount: cost.amount, currency: cost.currency)]..sort((a, b) => a.charge.compareTo(b.charge));
     return Subscription.fromJson({
       ...toJson(),
@@ -143,14 +144,21 @@ class Subscription {
   }
 
   /// What was marked paid from the last price change on, at the price as it now
-  /// is: for when what was saved before had been typed wrong.
-  Subscription repriced() {
+  /// is: for when what was saved before had been typed wrong. With [was], one
+  /// that differs from what it listed then came from a receipt, and stays.
+  Subscription repriced([Subscription? was]) {
+    bool keeps(Payment p) {
+      if (was == null) return false;
+      final listed = was._listPrice(p.charge);
+      return listed.currency != p.currency || (listed.amount - p.amount).abs() > .004;
+    }
+
     final since = earlier.isEmpty ? null : earlier.last.until;
     return Subscription.fromJson({
       ...toJson(),
       'payments': _paid([
         for (final p in payments)
-          if (since != null && p.charge.isBefore(since)) p else (charge: p.charge, amount: _listPrice(p.charge).amount, currency: _listPrice(p.charge).currency),
+          if ((since != null && p.charge.isBefore(since)) || keeps(p)) p else (charge: p.charge, amount: _listPrice(p.charge).amount, currency: _listPrice(p.charge).currency),
       ]),
     });
   }
@@ -311,7 +319,7 @@ class Subscription {
   bool lacksRate(DateTime from, DateTime to, Map<String, double> rates) =>
       totalsBetween(from, to).keys.any((c) => c != home && !rates.containsKey(c));
 
-  Set<String> get currenciesUsed => {currency, for (final p in earlier) p.currency};
+  Set<String> get currenciesUsed => {currency, for (final p in earlier) p.currency, for (final p in payments) p.currency};
 
   /// The history after the price becomes [to] of [code], or the billing
   /// changes to [often], on [today]. One entry
@@ -350,6 +358,13 @@ class Subscription {
     return [...old, (until: today, amount: amount, currency: currency, cycle: kept, everyDays: everyDays, people: people, tax: tax, first: moved ? first : null, made: on)];
   }
 
+  /// The price is [to] from the charge on [from]; earlier ones keep theirs.
+  Subscription priced(double to, DateTime from, {required DateTime today}) => Subscription.fromJson({
+    ...toJson(),
+    'amount': to,
+    'earlier': _earlierJson(pricesAfter(to, currency, from, made: today)),
+  });
+
   /// Whether anything has been charged before [today].
   bool chargedBefore(DateTime today) => chargesBetween(start, DateTime(today.year, today.month, today.day - 1)).isNotEmpty;
 
@@ -373,6 +388,9 @@ class Subscription {
   Subscription withLogo(String? v) => Subscription.fromJson({...toJson(), 'logo': v});
 
   bool get paused => pauses.isNotEmpty && pauses.last.to == null;
+
+  /// Cancelled or paused on [today] itself, so today's charge is already taken.
+  bool stoppedOn(DateTime today) => cancelled == today || (paused && pauses.last.from == today);
 
   // A charge due on the day of pausing has already been taken, and so has one
   // marked paid ahead.

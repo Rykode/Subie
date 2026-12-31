@@ -38,7 +38,7 @@ class ReminderChips extends StatelessWidget {
                 child: Press(
                   onTap: () => onToggle(d),
                   label: reminderName(d),
-                  radius: 22,
+                  radius: 12,
                   child: AnimatedContainer(
                     duration: Puff.off(context) ? Duration.zero : Puff.glide,
                     curve: Puff.glideCurve,
@@ -46,7 +46,7 @@ class ReminderChips extends StatelessWidget {
                     padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                     decoration: BoxDecoration(
                       color: picked.contains(d) ? accent : raised,
-                      borderRadius: BorderRadius.circular(22),
+                      borderRadius: BorderRadius.circular(12),
                     ),
                     child: ExcludeSemantics(
                       child: Text(reminderName(d), style: bold.copyWith(fontSize: 13, color: picked.contains(d) ? onAccent : ink)),

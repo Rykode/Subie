@@ -25,15 +25,18 @@ import 'lock.dart';
 import 'theme.dart';
 import 'toast.dart';
 
-void openForm(BuildContext context, Store store, {DateTime? date, Subscription? copy}) {
+void openForm(BuildContext context, Store store, {DateTime? date, Subscription? copy, bool shared = false}) {
   Navigator.push(
     context,
-    MaterialPageRoute<void>(settings: const RouteSettings(name: 'form'), builder: (_) => FormScreen(store: store, date: date, copy: copy)),
+    MaterialPageRoute<void>(settings: const RouteSettings(name: 'form'), builder: (_) => FormScreen(store: store, date: date, copy: copy, shared: shared)),
   );
 }
 
 class FormScreen extends StatefulWidget {
-  const FormScreen({super.key, required this.store, this.existing, this.copy, this.date});
+  const FormScreen({super.key, required this.store, this.existing, this.copy, this.date, this.shared = false});
+
+  /// Opened for a picture shared to the app, which is read at once.
+  final bool shared;
 
   final Store store;
   final Subscription? existing;
@@ -108,6 +111,7 @@ class _FormScreenState extends State<FormScreen> {
   @override
   void initState() {
     super.initState();
+    if (widget.shared) WidgetsBinding.instance.addPostFrameCallback((_) => _scan(shared: true));
     // One saved before its logo could be found gets another try.
     final e = seed;
     if (e != null && e.logo == null && _wantsLogo(e.name)) _look(e.name);
@@ -242,7 +246,7 @@ class _FormScreenState extends State<FormScreen> {
   var _scanTax = false;
 
   /// Fills the form from a screenshot of a payment, to be checked and saved.
-  Future<void> _scan() async {
+  Future<void> _scan({bool shared = false}) async {
     if (_reading) return;
     setState(() {
       _reading = true;
@@ -250,10 +254,11 @@ class _FormScreenState extends State<FormScreen> {
     });
     String said;
     try {
-      steppingOut = true;
+      // A shared picture opens no picker, so the lock stays as it is.
+      if (!shared) steppingOut = true;
       final List<Seen>? lines;
       try {
-        lines = await scanPicture();
+        lines = await scanPicture(shared: shared);
       } finally {
         steppingOut = false;
       }
@@ -266,6 +271,17 @@ class _FormScreenState extends State<FormScreen> {
       if (got == null) {
         said = "Couldn't find a price in that picture.";
       } else {
+        final had = old == null && widget.copy == null ? paidBy(got, widget.store.items) : null;
+        final day = had == null ? null : chargeFor(had, got.date ?? widget.store.today);
+        if (had != null && day != null) {
+          final record = await _askRecord(had, day, got);
+          if (!mounted) return;
+          if (record == true) return await _record(had, day, got);
+          if (record == null) {
+            setState(() => _reading = false);
+            return;
+          }
+        }
         said = _fill(got);
         if (got.currency != home && !widget.store.rates.containsKey(got.currency)) await widget.store.refreshRates();
       }
@@ -282,6 +298,69 @@ class _FormScreenState extends State<FormScreen> {
         _read = said;
       });
     }
+  }
+
+  /// What is on record for the charge on [day], to say before writing over it.
+  String _already(Subscription s, DateTime day) {
+    for (final p in s.payments) {
+      if (p.charge == day) return ' It is already marked paid at ${money(p.amount, p.currency)}, which this replaces.';
+    }
+    return '';
+  }
+
+  /// True to record it, false to add another, null to do nothing.
+  Future<bool?> _askRecord(Subscription s, DateTime day, Receipt got) => showPuffDialog<bool>(
+    context,
+    (context) => PuffDialog(
+      title: 'You already have ${s.name}',
+      content: Text('Mark the ${shortDate(day)} ${day.year} payment as paid, at ${money(got.charged, got.chargedIn)}?${_already(s, day)}'),
+      actions: [
+        ('Cancel', () => Navigator.pop(context), Kind.plain),
+        ('Add as new', () => Navigator.pop(context, false), Kind.plain),
+        ('Record payment', () => Navigator.pop(context, true), Kind.main),
+      ],
+    ),
+  );
+
+  Future<void> _record(Subscription asked, DateTime day, Receipt got) async {
+    final store = widget.store;
+    // As it is now: it may have changed while a question was up.
+    Subscription? current() => store.items.where((s) => s.id == asked.id).firstOrNull;
+    var had = current();
+    if (had == null) return Navigator.pop(context);
+    final price = newPrice(had, got, day);
+    var update = false;
+    if (price != null) {
+      final by = money((price - had.amount).abs(), had.currency);
+      final shown = had;
+      final answer = await showPuffDialog<bool>(
+        context,
+        (context) => PuffDialog(
+          title: price > shown.amount ? '${shown.name} went up by $by' : '${shown.name} is $by cheaper',
+          content: Text('It was ${money(shown.amount, shown.currency)} and this receipt shows ${money(price, shown.currency)}. Use the new price from this payment on?'),
+          actions: [
+            ('Keep the old', () => Navigator.pop(context, false), Kind.plain),
+            ('Update price', () => Navigator.pop(context, true), Kind.main),
+          ],
+        ),
+      );
+      if (!mounted) return;
+      // Closed without an answer: nothing is recorded.
+      if (answer == null) return setState(() => _reading = false);
+      update = answer;
+    }
+    had = current();
+    if (had == null) return Navigator.pop(context);
+    final before = had;
+    final after = update ? before.priced(price!, day, today: store.today) : before;
+    final paid = paidPart(after, got);
+    // This form, even if another has opened over it.
+    final route = ModalRoute.of(context)!;
+    route.isCurrent ? Navigator.pop(context) : Navigator.of(context).removeRoute(route);
+    showUndo('${before.name}: payment recorded', () => store.save(before));
+    await store.save(after.pay(day, paid));
+    // A currency new to the app needs a rate to be counted.
+    if (paid.currency != home && !store.rates.containsKey(paid.currency)) await store.refreshRates();
   }
 
   String _fill(Receipt got) {
@@ -440,7 +519,7 @@ class _FormScreenState extends State<FormScreen> {
     // Paid ahead of a real change keeps what was paid; otherwise it follows.
     var after = billing || moved ? saved.rescheduled(today, billing: billing, corrected: !kept) : saved;
     // Only a price that was typed wrong: a date put right changes no amount.
-    if ((priced || split || taxed) && !kept) after = after.repriced();
+    if ((priced || split || taxed) && !kept) after = after.repriced(was);
     if (copied) showUndo('$name added', () => store.remove(id));
     await widget.store.save(after);
     final logo = await late;
@@ -522,6 +601,8 @@ class _FormScreenState extends State<FormScreen> {
     bool number = false,
     bool decimal = false,
     double? width,
+    TextAlign align = TextAlign.center,
+    String? hint,
   }) => SizedBox(
     width: width,
     child: TextField(
@@ -530,7 +611,7 @@ class _FormScreenState extends State<FormScreen> {
       contextMenuBuilder: fieldMenu,
       textInputAction: next == null ? null : TextInputAction.next,
       onSubmitted: next == null ? null : (_) => next(),
-      textAlign: TextAlign.center,
+      textAlign: align,
       keyboardType: number ? TextInputType.numberWithOptions(decimal: decimal) : TextInputType.text,
       textCapitalization: TextCapitalization.sentences,
       style: bold.copyWith(fontSize: size),
@@ -540,11 +621,31 @@ class _FormScreenState extends State<FormScreen> {
           ? [wholeInput]
           : [LengthLimitingTextInputFormatter(40)],
       decoration: InputDecoration(
-        hintText: label,
+        hintText: hint ?? label,
         hintStyle: bold.copyWith(fontSize: size, color: const Color(0xFF6B6B70)),
         border: InputBorder.none,
         isDense: true,
-        contentPadding: const EdgeInsets.symmetric(vertical: 8),
+        contentPadding: const EdgeInsets.symmetric(vertical: 2),
+      ),
+    ),
+  );
+
+  /// A box with its label inside, ringed while it is typed in.
+  Widget _boxed(String label, FocusNode focus, Widget child) => ListenableBuilder(
+    listenable: focus,
+    child: child,
+    builder: (context, child) => AnimatedContainer(
+      duration: Puff.off(context) ? Duration.zero : Puff.glide,
+      curve: Puff.glideCurve,
+      margin: const EdgeInsets.only(top: 8),
+      padding: const EdgeInsets.fromLTRB(14, 8, 8, 6),
+      decoration: BoxDecoration(color: card, borderRadius: BorderRadius.circular(10), border: Border.all(color: focus.hasFocus ? accent : card, width: 2)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ExcludeSemantics(child: Text(label, style: dim.copyWith(color: focus.hasFocus ? accent : soft))),
+          child!,
+        ],
       ),
     ),
   );
@@ -554,7 +655,7 @@ class _FormScreenState extends State<FormScreen> {
     final line = Container(
     constraints: const BoxConstraints(minHeight: 52),
     margin: const EdgeInsets.symmetric(horizontal: 16),
-    decoration: last ? null : const BoxDecoration(border: Border(bottom: BorderSide(color: Color(0xFF3A3A3D)))),
+    decoration: last ? null : const BoxDecoration(border: Border(bottom: BorderSide(color: raised))),
     child: Row(
       children: [
         // Not flexible, so the value gets all the rest and stays on the right.
@@ -585,16 +686,16 @@ class _FormScreenState extends State<FormScreen> {
         child: Press(
           onTap: () => setState(() => _cycle = c.key),
           label: c.value,
-          radius: 20,
+          radius: 6,
           child: AnimatedContainer(
             duration: Puff.off(context) ? Duration.zero : Puff.glide,
             curve: Puff.glideCurve,
             height: big ? 52 : 44,
             padding: const EdgeInsets.symmetric(horizontal: 4),
             alignment: Alignment.center,
-            decoration: BoxDecoration(color: _cycle == c.key ? const Color(0xFF55555A) : Colors.transparent, borderRadius: BorderRadius.circular(20)),
+            decoration: BoxDecoration(color: _cycle == c.key ? raised : Colors.transparent, borderRadius: BorderRadius.circular(6)),
             child: ExcludeSemantics(
-              child: FittedBox(fit: BoxFit.scaleDown, child: Text(c.value, style: bold.copyWith(fontSize: 13, color: _cycle == c.key ? Colors.white : soft))),
+              child: FittedBox(fit: BoxFit.scaleDown, child: Text(c.value, style: bold.copyWith(fontSize: 13, color: _cycle == c.key ? ink : soft))),
             ),
           ),
         ),
@@ -608,7 +709,7 @@ class _FormScreenState extends State<FormScreen> {
     );
     return Container(
       padding: const EdgeInsets.all(4),
-      decoration: BoxDecoration(color: card, borderRadius: BorderRadius.circular(24)),
+      decoration: BoxDecoration(color: cell, borderRadius: BorderRadius.circular(10)),
       child: big ? Column(children: [row(all.sublist(0, 2)), const SizedBox(height: 4), row(all.sublist(2))]) : row(all),
     );
   }
@@ -648,7 +749,7 @@ class _FormScreenState extends State<FormScreen> {
 
   Widget _group(List<Widget> lines) => Container(
     margin: const EdgeInsets.only(bottom: 12),
-    decoration: BoxDecoration(color: card, borderRadius: BorderRadius.circular(20)),
+    decoration: BoxDecoration(color: card, borderRadius: BorderRadius.circular(10)),
     child: Material(type: MaterialType.transparency, child: Column(children: lines)),
   );
 
@@ -726,7 +827,7 @@ class _FormScreenState extends State<FormScreen> {
                                     child: Semantics(container: true, child: Press(
                                       onTap: _dropLogo,
                                       label: 'Remove logo',
-                                      radius: 22,
+                                      radius: 12,
                                       child: SizedBox(
                                         width: 44,
                                         height: 44,
@@ -740,7 +841,7 @@ class _FormScreenState extends State<FormScreen> {
                                               shape: BoxShape.circle,
                                               border: Border.all(color: bg, width: 2),
                                             ),
-                                            child: const Glyph(Glyph.close, size: 11, stroke: 3),
+                                            child: const Glyph(Glyph.close, size: 11),
                                           ),
                                         ),
                                       ),
@@ -765,7 +866,7 @@ class _FormScreenState extends State<FormScreen> {
                         ),
                         const SizedBox(height: 8),
                       ],
-                      _bare(_name, 'Name', 20, focus: _nameFocus, next: _priceFocus.requestFocus),
+                      _boxed('Name', _nameFocus, Semantics(label: 'Name', child: _bare(_name, 'Name', 18, hint: 'Netflix', focus: _nameFocus, next: _priceFocus.requestFocus, align: TextAlign.start))),
                       NameSuggestions(
                         name: _name,
                         focus: _nameFocus,
@@ -774,31 +875,34 @@ class _FormScreenState extends State<FormScreen> {
                           _priceFocus.requestFocus();
                         },
                       ),
-                      FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
+                      _boxed(
+                        'Price',
+                        _priceFocus,
+                        Row(
                           children: [
+                            Expanded(child: Semantics(label: 'Price', child: _bare(_price, '0', 24, number: true, decimal: !whole.contains(_currency), focus: _priceFocus, align: TextAlign.start))),
+                            const SizedBox(width: 8),
                             Builder(
                               builder: (anchor) => Press(
                                 onTap: () => _pickCurrency(anchor),
                                 label: 'Currency, $_currency',
+                                radius: 6,
                                 child: ExcludeSemantics(
-                                  child: Padding(
-                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                                  child: Ink(
+                                    decoration: BoxDecoration(color: raised, borderRadius: BorderRadius.circular(6)),
+                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
                                     child: Row(
+                                      mainAxisSize: MainAxisSize.min,
                                       children: [
-                                        Text(currencies[_currency]!.$1, style: bold.copyWith(fontSize: 20, color: soft)),
-                                        const SizedBox(width: 2),
-                                        const Glyph(Glyph.down, size: 14),
+                                        Text(currencies[_currency]!.$1, style: bold.copyWith(fontSize: 14)),
+                                        const SizedBox(width: 4),
+                                        const Glyph(Glyph.down, size: 12),
                                       ],
                                     ),
                                   ),
                                 ),
                               ),
                             ),
-                            const SizedBox(width: 8),
-                            Semantics(label: 'Price', child: IntrinsicWidth(child: _bare(_price, '0', 44, number: true, decimal: !whole.contains(_currency), focus: _priceFocus))),
                           ],
                         ),
                       ),
@@ -888,9 +992,9 @@ class _FormScreenState extends State<FormScreen> {
                       if (_problem != null)
                         Padding(
                           padding: const EdgeInsets.only(bottom: 8),
-                          child: Semantics(liveRegion: true, child: Text(_problem!, style: const TextStyle(color: Color(0xFFFFB4AB)))),
+                          child: Semantics(liveRegion: true, child: Text(_problem!, style: const TextStyle(color: Color(0xFFFF8FA3)))),
                         ),
-                      BigButton('Save', color: ink, textColor: bg, height: cramped ? 40 : 52, radius: 26, fontSize: 16, onTap: _save),
+                      BigButton('Save', height: cramped ? 40 : 52, fontSize: 16, onTap: _save),
                     ],
                   ),
                 ),

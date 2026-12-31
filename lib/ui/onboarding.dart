@@ -82,7 +82,7 @@ class _OnboardingState extends State<Onboarding> {
           width: 120,
           height: 120,
           alignment: Alignment.center,
-          decoration: BoxDecoration(color: accent, borderRadius: BorderRadius.circular(32)),
+          decoration: BoxDecoration(color: accent, borderRadius: BorderRadius.circular(18)),
           child: const Glyph(Glyph.bell, size: 60, color: onAccent),
         ),
       );
@@ -105,7 +105,7 @@ class _OnboardingState extends State<Onboarding> {
                         const SizedBox(height: 8),
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
-                          decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(8)),
+                          decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(6)),
                           child: Text(const ['6', '14', '22'][i], style: bold.copyWith(fontSize: 13, color: const Color(0xFF111111))),
                         ),
                       ],

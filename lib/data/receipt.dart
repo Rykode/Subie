@@ -12,7 +12,17 @@ typedef Seen = ({String text, double left, double top, double right, double bott
 /// What could be made out. [tax] is what was charged on top of a foreign price,
 /// in percent; [estimated] when it was worked out from today's rate instead of
 /// the receipt's own figures.
-typedef Receipt = ({String name, double amount, String currency, DateTime? date, double? tax, bool estimated, String? card});
+typedef Receipt = ({
+  String name,
+  double amount,
+  String currency,
+  double charged,
+  String chargedIn,
+  DateTime? date,
+  double? tax,
+  bool estimated,
+  String? card,
+});
 
 /// The lines as they read across: a label and its value are found apart.
 List<({String text, double height})> _rows(List<Seen> lines) {
@@ -222,10 +232,67 @@ Receipt? readReceipt(List<Seen> lines, {required Rates rates, required DateTime 
     name: _name(rows, headline.row),
     amount: price.value,
     currency: price.currency,
+    charged: total.value,
+    chargedIn: total.currency,
     // Dollars are written month first.
     date: _day(rows, monthFirst: price.currency == 'USD' && foreign == null, today: today),
     tax: tax,
     estimated: tax != null && estimated,
     card: paid == null ? null : '${paid[1]![0].toUpperCase()}${paid[1]!.substring(1).toLowerCase()} ••${paid[2]}',
   );
+}
+
+/// Words a plan's name may add to the service's own.
+const _planWords = {'premium', 'family', 'plus', 'pro', 'basic', 'standard', 'individual', 'student', 'duo', 'monthly', 'annual', 'yearly', 'plan', 'subscription', 'membership', 'com', 'inc'};
+
+/// The subscription this receipt pays for, when it can only be one.
+Subscription? paidBy(Receipt got, Iterable<Subscription> have) {
+  List<String> words(String v) => [
+    for (final w in v.toLowerCase().split(RegExp(r'[^\p{L}\p{N}]+', unicode: true)))
+      if (w.isNotEmpty) w,
+  ];
+  final name = words(got.name);
+  if (name.join().length < 3) return null;
+  final live = have.where((s) => s.cancelled == null);
+  var found = live.where((s) => words(s.name).join() == name.join()).toList();
+  if (found.isEmpty) {
+    // "Netflix" for "Netflix Premium", or the other way round. Any other extra
+    // word names something else: Apple is not Apple Music.
+    bool extends_(List<String> long, List<String> short) =>
+        short.join().length >= 4 && long.length > short.length && long.take(short.length).join() == short.join() && long.skip(short.length).every(_planWords.contains);
+    found = live.where((s) => extends_(words(s.name), name) || extends_(name, words(s.name))).toList();
+  }
+  if (found.length > 1) found = found.where((s) => s.currency == got.currency).toList();
+  return found.length == 1 ? found.single : null;
+}
+
+/// The charge of [s] that a payment on [paid] is for; null when none is near.
+/// The last one due by then, however late it was paid; failing that, one a few
+/// days ahead.
+DateTime? chargeFor(Subscription s, DateTime paid) {
+  final (late, early) = switch (s.cycle) {
+    Cycle.once => (31, 5),
+    Cycle.yearly => (45, 5),
+    Cycle.monthly => (27, 5),
+    Cycle.custom => (max(1, s.everyDays ~/ 2), min(5, max(1, s.everyDays ~/ 2))),
+  };
+  final near = s.chargesBetween(DateTime(paid.year, paid.month, paid.day - late), DateTime(paid.year, paid.month, paid.day + early));
+  final due = near.where((d) => !d.isAfter(paid));
+  return due.lastOrNull ?? near.firstOrNull;
+}
+
+/// The plan's price, when the receipt for the charge on [day] shows another one.
+/// Bank charges on a price at home can't be told from a rise, so those are left
+/// alone, and so is a receipt from before the price was last changed.
+double? newPrice(Subscription s, Receipt got, DateTime day) {
+  if (got.currency != s.currency || (got.currency == home && s.tax > 0)) return null;
+  if (s.earlier.isNotEmpty && day.isBefore(s.earlier.last.until)) return null;
+  return (got.amount - s.amount).abs() > (whole.contains(s.currency) ? .5 : .004) ? got.amount : null;
+}
+
+/// What this person's part of the payment came to.
+({double amount, String currency}) paidPart(Subscription s, Receipt got) {
+  // A foreign alert shows the price only: the bank's charges come on top.
+  final more = got.chargedIn == s.currency && got.chargedIn != home ? 1 + s.tax / 100 : 1;
+  return (amount: got.charged * more / s.people, currency: got.chargedIn);
 }

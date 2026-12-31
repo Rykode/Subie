@@ -243,10 +243,15 @@ class Store extends ChangeNotifier {
   num dueSoon([int days = 7]) => _left(today, DateTime(today.year, today.month, today.day + days - 1));
 
   /// Charged from [from] to [to] and not marked paid.
-  num _left(DateTime from, DateTime to) => sumHome(_together(shown.map((s) {
+  num _left(DateTime from, DateTime to) => sumHome(_together(shown.expand((s) {
     final paid = s.paidTo;
     final after = paid == null || paid.isBefore(from) ? from : DateTime(paid.year, paid.month, paid.day + 1);
-    return s.totalsBetween(after, to);
+    // The charge on the day of cancelling or pausing has been taken.
+    if (!s.stoppedOn(today) || after.isAfter(today) || to.isBefore(today)) return [s.totalsBetween(after, to)];
+    return [
+      s.totalsBetween(after, DateTime(today.year, today.month, today.day - 1)),
+      s.totalsBetween(DateTime(today.year, today.month, today.day + 1), to),
+    ];
   })), rates);
 
   bool get remindersOn => _prefs.getBool('remindersOn') ?? true;

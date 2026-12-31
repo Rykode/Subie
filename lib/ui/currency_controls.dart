@@ -70,7 +70,7 @@ class _CurrencyControlsState extends State<CurrencyControls> {
             ),
           ),
         const SizedBox(height: 8),
-        ActionRows(radius: 8, [('Update rates', _update, ink)]),
+        ActionRows(radius: 6, [('Update rates', _update, ink)]),
         const SizedBox(height: 8),
         Text(
           '${at == null ? 'No online rates yet.' : 'Online rates from ${shortDate(at)} ${at.year}.'} '

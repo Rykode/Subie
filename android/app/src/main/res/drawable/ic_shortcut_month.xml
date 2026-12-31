@@ -2,13 +2,13 @@
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item>
         <shape android:shape="oval">
-            <solid android:color="#FF262628" />
+            <solid android:color="#FF1F2229" />
             <size android:width="48dp" android:height="48dp" />
         </shape>
     </item>
     <item android:width="24dp" android:height="24dp" android:gravity="center">
         <vector android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
-            <path android:fillColor="#FF5EEAD4" android:pathData="M7,3h2v2h6V3h2v2h3v16H4V5h3zM6,10v9h12v-9z" />
+            <path android:fillColor="#FF4C7DFF" android:pathData="M7,3h2v2h6V3h2v2h3v16H4V5h3zM6,10v9h12v-9z" />
         </vector>
     </item>
 </layer-list>

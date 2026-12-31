@@ -14,6 +14,8 @@ Dark only. No account and no server of its own: your data is kept on the phone.
 **Subscriptions**
 - Monthly, yearly, one-time or every N days, with free trials.
 - Split between up to 20 people, counting only your share.
+- Share a receipt to Subie from your bank's app. For one you already have, it records what you paid and says when the price has changed.
+- A yearly recap card to share.
 - A new subscription filled in from a screenshot of the payment: name, price, currency, date and the bank's charges, read on the phone.
 - Prices in any of the world's currencies, converted to the one you choose, with your bank's charges added as a percentage.
 - Price history, payment history and "mark as paid".

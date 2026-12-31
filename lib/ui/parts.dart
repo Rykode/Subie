@@ -47,12 +47,12 @@ class SubRow extends StatelessWidget {
         onTap: onTap,
         onLongPress: onLongPress,
         label: '${picked == null ? '' : picked! ? 'Selected, ' : 'Not selected, '}${sub.name}, $note, $price${converted == null ? '' : ', $converted'}',
-        radius: inSheet ? 16 : 20,
+        radius: inSheet ? 8 : 10,
         child: Ink(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
           decoration: BoxDecoration(
-            color: picked == true ? const Color(0x3320C4A8) : inSheet ? const Color(0x12FFFFFF) : card,
-            borderRadius: BorderRadius.circular(inSheet ? 16 : 20),
+            color: picked == true ? const Color(0x334C7DFF) : inSheet ? const Color(0x12FFFFFF) : card,
+            borderRadius: BorderRadius.circular(inSheet ? 8 : 10),
           ),
           child: ExcludeSemantics(
             child: ConstrainedBox(
@@ -60,7 +60,7 @@ class SubRow extends StatelessWidget {
               child: Row(
                 children: [
                   if (picked == true)
-                    const SizedBox(width: 40, height: 40, child: Center(child: CircleAvatar(radius: 14, backgroundColor: accent, child: Glyph(Glyph.check, size: 16, color: onAccent))))
+                    Container(width: 40, height: 40, alignment: Alignment.center, decoration: BoxDecoration(color: accent, borderRadius: BorderRadius.circular(8)), child: const Glyph(Glyph.check, size: 20, color: onAccent))
                   else
                     ServiceIcon(sub.icon, logo: sub.logo, name: sub.name, size: 40),
                   const SizedBox(width: 12),
@@ -145,10 +145,14 @@ class BigButton extends StatelessWidget {
     this.color = accent,
     this.textColor = onAccent,
     this.height = 60,
-    this.radius = 20,
+    this.radius = 10,
     this.fontSize = 16,
     this.shadow = false,
+    this.said,
   });
+
+  /// What a screen reader hears, when the words shown are cut short.
+  final String? said;
 
   final String text;
   final VoidCallback onTap;
@@ -163,7 +167,7 @@ class BigButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Press(
     onTap: onTap,
-    label: text,
+    label: said ?? text,
     radius: radius,
     shadow: shadow ? const [BoxShadow(color: Color(0x80000000), blurRadius: 28, offset: Offset(0, 10))] : null,
     child: Ink(
@@ -174,7 +178,7 @@ class BigButton extends StatelessWidget {
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             if (glyph != null) ...[
-              Glyph(glyph!, size: 20, color: textColor, stroke: 3),
+              Glyph(glyph!, size: 20, color: textColor),
               const SizedBox(width: 8),
             ],
             Flexible(
@@ -189,7 +193,7 @@ class BigButton extends StatelessWidget {
 
 /// Actions that belong together, as rows of one card.
 class ActionRows extends StatelessWidget {
-  const ActionRows(this.rows, {super.key, this.radius = 16});
+  const ActionRows(this.rows, {super.key, this.radius = 8});
 
   /// The box round these less the space to it, so the corners run together.
   final double radius;
@@ -264,11 +268,11 @@ class IconTap extends StatelessWidget {
   Widget build(BuildContext context) => Press(
     onTap: onTap,
     label: label,
-    radius: 22,
+    radius: 8,
     child: Ink(
       width: 44,
       height: 44,
-      decoration: BoxDecoration(color: fill, shape: BoxShape.circle),
+      decoration: BoxDecoration(color: fill, borderRadius: BorderRadius.circular(8)),
       child: Center(child: Glyph(path, size: size, color: onTap == null ? raised : ink)),
     ),
   );
@@ -287,11 +291,11 @@ class Pill extends StatelessWidget {
   Widget build(BuildContext context) => Press(
     onTap: onTap,
     label: label,
-    radius: 22,
+    radius: 12,
     child: Ink(
       height: 44,
       padding: const EdgeInsets.symmetric(horizontal: 16),
-      decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(22)),
+      decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(12)),
       child: ExcludeSemantics(child: Center(widthFactor: 1, child: child)),
     ),
   );
@@ -363,7 +367,7 @@ class Grip extends StatelessWidget {
 /// A drawer that floats 8 points in from the edges. With [top] it reaches
 /// that far down from the top of the screen; without, it fits its content.
 class Floating extends StatelessWidget {
-  const Floating({super.key, required this.child, this.top, this.color = const Color(0xFF2A2A2D), this.gradient, this.padding = const EdgeInsets.fromLTRB(16, 12, 16, 16)});
+  const Floating({super.key, required this.child, this.top, this.color = const Color(0xFF1F2229), this.gradient, this.padding = const EdgeInsets.fromLTRB(16, 12, 16, 16)});
 
   final Widget child;
   final double? top;
@@ -378,7 +382,7 @@ class Floating extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
       child: Material(
         color: color,
-        borderRadius: BorderRadius.circular(32),
+        borderRadius: BorderRadius.circular(18),
         clipBehavior: Clip.antiAlias,
         child: Container(
           height: height,

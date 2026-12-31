@@ -21,14 +21,14 @@ const services = <String, Service>{
   'netflix': Service('Netflix', 'Entertainment', Color(0xFF000000), '''<path d="M14 10h6l6 17V10h6v26h-6l-6-17v17h-6z" fill="#E50914"/>'''),
   'spotify': Service('Spotify', 'Entertainment', Color(0xFF000000), '''<circle cx="23" cy="23" r="15" fill="#1ED760"/><g fill="none" stroke="#000000" stroke-linecap="round"><path d="M14 18c6-2 13-1.500 18 1.500" stroke-width="3"/><path d="M15 24c5-1.500 11-1 15 1.500" stroke-width="2.500"/><path d="M16 29.500c4-1 9-.700 12 1.200" stroke-width="2"/></g>'''),
   'youtube': Service('YouTube', 'Entertainment', Color(0xFFFFFFFF), '''<rect x="8" y="13" width="30" height="21" rx="6" fill="#FF0000"/><path d="M20 18.500l9 5-9 5z" fill="#FFFFFF"/>'''),
-  'gym': Service('Gym', 'Health', Color(0xFFC2410C), '''<path d="M12 17v12 M17 14v18 M29 14v18 M34 17v12 M17 23h12" fill="none" stroke="#FFFFFF" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>'''),
-  'internet': Service('Internet', 'Utilities', Color(0xFF1D4ED8), '''<path d="M11 19c7-7 17-7 24 0 M16 25c4-4 10-4 14 0" fill="none" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/><circle cx="23" cy="32" r="3" fill="#FFFFFF"/>'''),
-  'cloud': Service('Cloud storage', 'Storage', Color(0xFF0E7490), '''<path d="M15 31h17a6 6 0 0 0 0-12 9 9 0 0 0-17-1.500 7 7 0 0 0 0 13.500z" fill="none" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>'''),
-  'ai': Service('AI assistant', 'Work', Color(0xFF52525B), '''<path d="M21 9c1.500 8 5 11.500 13 13-8 1.500-11.500 5-13 13-1.500-8-5-11.500-13-13 8-1.500 11.500-5 13-13z M34 8c.6 3.200 2 4.600 5 5-3 .600-4.400 2-5 5-.6-3-2-4.400-5-5 3-.400 4.400-1.800 5-5z" fill="#FFFFFF"/>'''),
-  'domain': Service('Web domain', 'Work', Color(0xFF3F6212), '''<path d="M23 9a14 14 0 1 0 0 28 14 14 0 1 0 0-28 M9 23h28 M23 9c-9 8-9 20 0 28 M23 9c9 8 9 20 0 28" fill="none" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>'''),
-  'photos': Service('Photo backup', 'Storage', Color(0xFF6D28D9), '''<path d="M11 13h24v20H11z M14 29l7-8 5 5 3-3 5 6" fill="none" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/><circle cx="28.500" cy="19" r="2.500" fill="#FFFFFF"/>'''),
-  'design': Service('Design app', 'Work', Color(0xFFA21CAF), '''<path d="M23 9l10 17-6 10h-8l-6-10z M23 9v13" fill="none" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/><circle cx="23" cy="25" r="3" fill="#FFFFFF"/>'''),
-  'other': Service('Other', 'Entertainment', Color(0xFF3F3F46), '''<path d="M11 11h13l12 12-13 13-12-12z" fill="none" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/><circle cx="18" cy="18" r="2.5" fill="#FFFFFF"/>'''),
+  'gym': Service('Gym', 'Health', Color(0xFFC2410C), '''<g fill="#FFFFFF"><rect x="8" y="17" width="6" height="12" rx="3"/><rect x="13" y="12" width="7" height="22" rx="3.5"/><rect x="26" y="12" width="7" height="22" rx="3.5"/><rect x="32" y="17" width="6" height="12" rx="3"/><rect x="18" y="20" width="10" height="6"/></g>'''),
+  'internet': Service('Internet', 'Utilities', Color(0xFF1D4ED8), '''<path d="M10 19c8-8 18-8 26 0 M16 26c4-4 10-4 14 0" fill="none" stroke="#FFFFFF" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="23" cy="33" r="4" fill="#FFFFFF"/>'''),
+  'cloud': Service('Cloud storage', 'Storage', Color(0xFF0E7490), '''<path d="M15 33h17a7 7 0 0 0 0-14 10 10 0 0 0-19-1.500 8 8 0 0 0 2 15.500z" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>'''),
+  'ai': Service('AI assistant', 'Work', Color(0xFF52525B), '''<path d="M21 9c1.500 8 5 11.500 13 13-8 1.500-11.500 5-13 13-1.500-8-5-11.500-13-13 8-1.500 11.500-5 13-13z M34 8c.6 3.200 2 4.600 5 5-3 .600-4.400 2-5 5-.6-3-2-4.400-5-5 3-.400 4.400-1.800 5-5z" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>'''),
+  'domain': Service('Web domain', 'Work', Color(0xFF3F6212), '''<circle cx="23" cy="23" r="15" fill="#FFFFFF"/><path d="M9 23h28 M23 9c-8 8-8 20 0 28 M23 9c8 8 8 20 0 28" fill="none" stroke="#3F6212" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>'''),
+  'photos': Service('Photo backup', 'Storage', Color(0xFF6D28D9), '''<rect x="9" y="11" width="28" height="24" rx="6" fill="#FFFFFF"/><path d="M12 30l8-8 6 6 3-3 5 5" fill="none" stroke="#6D28D9" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="29" cy="18" r="3" fill="#6D28D9"/>'''),
+  'design': Service('Design app', 'Work', Color(0xFFA21CAF), '''<path d="M23 9l10 17-6 10h-8l-6-10z" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/><path d="M23 9v13" fill="none" stroke="#A21CAF" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="23" cy="25" r="3.5" fill="#A21CAF"/>'''),
+  'other': Service('Other', 'Entertainment', Color(0xFF3F3F46), '''<path d="M11 11h13l12 12-13 13-12-12z" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/><circle cx="18" cy="18" r="3.5" fill="#3F3F46"/>'''),
 };
 
 // Words in a name that pick an icon. The first hit wins.
@@ -95,7 +95,7 @@ class ServiceIcon extends StatelessWidget {
     final fetched = logo;
     if (fetched != null && fetched.isNotEmpty) {
       return ClipRRect(
-        borderRadius: BorderRadius.circular(size * .26),
+        borderRadius: BorderRadius.circular(size * .18),
         child: Image.memory(
           _decoded[fetched] ??= base64Decode(fetched),
           width: size,
@@ -116,7 +116,7 @@ class ServiceIcon extends StatelessWidget {
         width: size,
         height: size,
         alignment: Alignment.center,
-        decoration: BoxDecoration(color: letterTile(letter), borderRadius: BorderRadius.circular(size * .26)),
+        decoration: BoxDecoration(color: letterTile(letter), borderRadius: BorderRadius.circular(size * .18)),
         child: Text(letter, textScaler: TextScaler.noScaling, style: TextStyle(fontFamily: 'Rubik', fontWeight: FontWeight.w600, fontSize: size * .5, height: 1.1, color: Colors.white)),
       ));
     }
@@ -131,7 +131,7 @@ class ServiceIcon extends StatelessWidget {
       height: size,
       decoration: BoxDecoration(
         color: s.tile,
-        borderRadius: BorderRadius.circular(size * .26),
+        borderRadius: BorderRadius.circular(size * .18),
         border: Border.all(color: const Color(0x24FFFFFF)),
       ),
       child: art,

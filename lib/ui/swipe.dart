@@ -7,9 +7,10 @@ import 'package:flutter/services.dart';
 import 'package:flutter/semantics.dart';
 
 import '../puff/puff.dart';
+import 'glyph.dart';
 import 'theme.dart';
 
-typedef SwipeAction = ({String label, Color color, Color textColor, VoidCallback onTap});
+typedef SwipeAction = ({String label, String glyph, Color color, Color textColor, VoidCallback onTap});
 
 /// The row that is open, if any.
 final _open = ValueNotifier<Object?>(null);
@@ -134,17 +135,24 @@ class _SwipeRowState extends State<SwipeRow> with SingleTickerProviderStateMixin
                               child: Press(
                                 onTap: () => _run(a),
                                 label: a.label,
-                                radius: 20,
+                                radius: 10,
                                 child: Ink(
                                   height: double.infinity,
-                                  decoration: BoxDecoration(color: a.color, borderRadius: BorderRadius.circular(20)),
+                                  decoration: BoxDecoration(color: a.color, borderRadius: BorderRadius.circular(10)),
                                   child: Center(
                                     child: ExcludeSemantics(
                                       child: Padding(
                                         padding: const EdgeInsets.all(4),
                                         child: FittedBox(
                                           fit: BoxFit.scaleDown,
-                                          child: Text(a.label, style: bold.copyWith(fontSize: 14, color: a.textColor)),
+                                          child: Column(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Glyph(a.glyph, size: 18, color: a.textColor),
+                                              const SizedBox(height: 2),
+                                              Text(a.label, style: bold.copyWith(fontSize: 12, color: a.textColor)),
+                                            ],
+                                          ),
                                         ),
                                       ),
                                     ),

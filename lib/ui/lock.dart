@@ -198,7 +198,7 @@ class _LockGateState extends State<LockGate> with WidgetsBindingObserver {
                                   children: [
                                     Text('Subie is locked', textAlign: TextAlign.center, style: bold.copyWith(fontSize: 20)),
                                     const SizedBox(height: 20),
-                                    BigButton('Unlock', onTap: _ask, height: 52, radius: 26),
+                                    BigButton('Unlock', onTap: _ask, height: 52, radius: 14),
                                   ],
                                 ),
                               ),

@@ -101,6 +101,10 @@ class _ToastState extends State<_Toast> with SingleTickerProviderStateMixin {
 
   late final _time = AnimationController(vsync: this, duration: const Duration(milliseconds: 533), reverseDuration: const Duration(milliseconds: 300));
   Timer? _life;
+  Timer? _tick;
+
+  /// How much of the time to undo is left, from one to nothing.
+  var _remains = 1.0;
   var _going = false;
   var _undone = false;
 
@@ -115,9 +119,17 @@ class _ToastState extends State<_Toast> with SingleTickerProviderStateMixin {
   /// The time only runs while it can be seen.
   void _count() {
     _life?.cancel();
+    _tick?.cancel();
     if (widget.covered || _going) return;
     // Longer for a screen reader, which takes a while to get there.
-    _life = Timer(Duration(seconds: MediaQuery.accessibleNavigationOf(context) ? 20 : 6), _leave);
+    final time = Duration(seconds: MediaQuery.accessibleNavigationOf(context) ? 20 : 6);
+    _life = Timer(time, _leave);
+    _remains = 1;
+    // In steps, not a running animation, which would never let the screen rest.
+    const step = Duration(milliseconds: 200);
+    _tick = Timer.periodic(step, (_) {
+      if (mounted) setState(() => _remains = (_remains - step.inMilliseconds / time.inMilliseconds).clamp(0, 1));
+    });
   }
 
   @override
@@ -130,6 +142,7 @@ class _ToastState extends State<_Toast> with SingleTickerProviderStateMixin {
     if (_going || !mounted) return;
     _going = true;
     _life?.cancel();
+    _tick?.cancel();
     if (!Puff.off(context)) await _time.reverse().orCancel.catchError((_) {});
     _notes.value = [for (final n in _notes.value) if (n.key != widget.note.key) n];
   }
@@ -137,6 +150,7 @@ class _ToastState extends State<_Toast> with SingleTickerProviderStateMixin {
   @override
   void dispose() {
     _life?.cancel();
+    _tick?.cancel();
     _time.dispose();
     super.dispose();
   }
@@ -172,9 +186,18 @@ class _ToastState extends State<_Toast> with SingleTickerProviderStateMixin {
         child: Material(
           color: raised,
           elevation: 8,
-          borderRadius: BorderRadius.circular(16),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+          borderRadius: BorderRadius.circular(8),
+          clipBehavior: Clip.antiAlias,
+          child: Stack(children: [
+            Positioned(
+              left: 16,
+              right: 16,
+              bottom: 3,
+              height: 3,
+              child: ExcludeSemantics(child: FractionallySizedBox(alignment: Alignment.centerLeft, widthFactor: _remains, child: const ColoredBox(color: accent))),
+            ),
+            Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 8, 10),
             child: Row(
               children: [
                 Expanded(child: Text(widget.note.text, style: bold.copyWith(fontSize: 14), maxLines: 2, overflow: TextOverflow.ellipsis)),
@@ -190,11 +213,12 @@ class _ToastState extends State<_Toast> with SingleTickerProviderStateMixin {
                     widget.note.onUndo();
                     _leave();
                   },
-                  child: Text('Undo', style: bold.copyWith(fontSize: 14, color: accent)),
+                  child: Text('Undo', style: bold.copyWith(fontSize: 14, color: const Color(0xFF9DB8FF))),
                 ),
               ],
             ),
           ),
+          ]),
         ),
       ),
     ),
