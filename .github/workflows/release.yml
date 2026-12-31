@@ -71,14 +71,7 @@ jobs:
           echo "SUBIE_KEY_PROPERTIES=$RUNNER_TEMP/subie.properties" >> "$GITHUB_ENV"
 
       - name: Build the release APK
-        env:
-          SUBIE_IBAN: ${{ secrets.SUBIE_IBAN }}
-        run: |
-          if [ -z "$SUBIE_IBAN" ]; then
-            echo "::error::The SUBIE_IBAN secret is missing, so the app would offer no bank transfer."
-            exit 1
-          fi
-          flutter build apk --release --target-platform android-arm64 --dart-define=SUBIE_IBAN="$SUBIE_IBAN"
+        run: flutter build apk --release --target-platform android-arm64
 
       - name: Check who signed it
         run: |
@@ -94,9 +87,7 @@ jobs:
         run: rm -f "$RUNNER_TEMP/subie.jks" "$RUNNER_TEMP/subie.properties"
 
       - name: Build the debug APK
-        env:
-          SUBIE_IBAN: ${{ secrets.SUBIE_IBAN }}
-        run: flutter build apk --debug --target-platform android-arm64 --dart-define=SUBIE_IBAN="$SUBIE_IBAN"
+        run: flutter build apk --debug --target-platform android-arm64
 
       - name: Draft the release
         env:

@@ -19,7 +19,6 @@ import 'package:subie/ui/sheets.dart';
 import 'package:subie/ui/form_screen.dart';
 import 'package:subie/ui/parts.dart';
 import 'package:subie/ui/service_icon.dart';
-import 'package:subie/ui/support.dart';
 
 Subscription sub(String id, DateTime first, {Cycle cycle = Cycle.monthly, bool trial = false, int amount = 100}) =>
     Subscription(id: id, name: id, icon: 'netflix', amount: amount.toDouble(), first: first, cycle: cycle, trial: trial);
@@ -1894,51 +1893,24 @@ void main() {
   });
 
 
-  testWidgets('Settings offers ways to donate, and only the ones filled in', (tester) async {
+  testWidgets('Donate in Settings opens the Patreon page', (tester) async {
     tester.view.physicalSize = const Size(360, 3600);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    final before = donation;
-    addTearDown(() => donation = before);
-    String? copied, opened;
-    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
-      if (call.method == 'Clipboard.setData') copied = (call.arguments as Map)['text'] as String;
-      return null;
-    });
+    String? opened;
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('subie/files'), (call) async {
       if (call.method == 'link') opened = (call.arguments as Map)['url'] as String;
       return null;
     });
     SharedPreferences.setMockInitialValues({'introSeen': true});
     final store = Store(await SharedPreferences.getInstance(), clock: () => DateTime(2027, 1, 1));
-
-    donation = (patreon: '', iban: '', holder: '', bank: '');
     await tester.pumpWidget(SubieApp(store: store));
     await tester.pumpAndSettle();
     await tester.tap(find.bySemanticsLabel('Settings'));
     await tester.pumpAndSettle();
-    expect(find.text('Donate'), findsNothing);
-    await tester.tap(find.text('Back'));
-    await tester.pumpAndSettle();
-
-    donation = (patreon: ' patreon.com/example ', iban: 'PK00-TEST 0000\u00a00000 0000 0000', holder: 'Test Name', bank: '');
-    await tester.tap(find.bySemanticsLabel('Settings'));
-    await tester.pumpAndSettle();
     await tester.tap(find.text('Donate'));
     await tester.pumpAndSettle();
-    expect(find.text('PK00 TEST 0000 0000 0000 0000'), findsOneWidget);
-    await tester.tap(find.text('Bank transfer'));
-    await tester.pumpAndSettle();
-    expect(copied, 'PK00TEST00000000000000' '00');
-    expect(find.text('IBAN copied'), findsOneWidget);
-    await tester.tap(find.text('Patreon'));
-    await tester.pumpAndSettle();
-    expect(find.text('IBAN copied'), findsNothing);
-    expect(opened, 'https://patreon.com/example');
-    await tester.tap(find.text('Bank transfer'));
-    await tester.pump(const Duration(seconds: 4));
-    await tester.pumpAndSettle();
-    expect(find.text('IBAN copied'), findsNothing);
+    expect(opened, 'https://www.patreon.com/cw/TheRyko');
     expect(tester.takeException(), isNull);
   });
 }

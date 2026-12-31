@@ -21,8 +21,6 @@ class Glyph extends StatelessWidget {
   static const plus = 'M12 5 V19 M5 12 H19';
   static const close = 'M6 6 L18 18 M18 6 L6 18';
   static const heart = 'M12 20 C7 16.5 3.5 13 3.5 9 a4.5 4.5 0 0 1 8.5 -2 a4.5 4.5 0 0 1 8.5 2 c0 4 -3.5 7.5 -8.5 11 Z';
-  static const copy = 'M9 9 H20 V20 H9 Z M5 15 H4 V4 H15 V5';
-  static const out = 'M7 17 L17 7 M9 7 H17 V15';
 
   final String path;
   final double size;

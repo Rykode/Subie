@@ -168,7 +168,7 @@ class SettingsScreen extends StatelessWidget {
                     const Text("Asks for your fingerprint or the phone's PIN when you open Subie.", style: dim),
                   ]),
                   _group(6, 'Backup', [BackupControls(store: store)]),
-                  if (canDonate) _group(7, 'Support Subie', [const SupportCard()]),
+                  _group(7, 'Support Subie', [const SupportCard()]),
                   Reveal(
                     index: 8,
                     child: ActionRows(radius: 20, [
