@@ -2060,10 +2060,10 @@ void main() {
     await tester.pumpAndSettle();
 
     // The picker closed, then a picture with no price on it.
-    await tester.tap(find.text('Fill from a screenshot'));
+    await tester.tap(find.bySemanticsLabel('Fill from a screenshot'));
     await tester.pumpAndSettle();
     picture = [line('Holiday', 0, 0, 24)];
-    await tester.tap(find.text('Fill from a screenshot'));
+    await tester.tap(find.bySemanticsLabel('Fill from a screenshot'));
     await tester.pumpAndSettle();
     expect(find.text("Couldn't find a price in that picture."), findsOneWidget);
 
@@ -2073,16 +2073,16 @@ void main() {
       line('Transaction Amount (PKR)', 0, 360, 24), line('Rs. 2,760.00', 400, 362, 24),
       line('Visa **** 1111', 0, 420, 24),
     ];
-    await tester.tap(find.text('Fill from a screenshot'));
+    await tester.tap(find.bySemanticsLabel('Fill from a screenshot'));
     await tester.pumpAndSettle();
     final first = picture;
     // Another picture with less on it leaves nothing of the first behind.
     picture = [line('Jazz Internet', 0, 0, 32), line('PKR 1,500', 0, 80, 72)];
-    await tester.tap(find.text('Fill from a screenshot'));
+    await tester.tap(find.bySemanticsLabel('Fill from a screenshot'));
     await tester.pumpAndSettle();
     expect(find.text('Visa ••1111'), findsNothing);
     picture = first;
-    await tester.tap(find.text('Fill from a screenshot'));
+    await tester.tap(find.bySemanticsLabel('Fill from a screenshot'));
     await tester.pumpAndSettle();
     expect(find.textContaining('Filled in. Check the price, how often it repeats'), findsOneWidget);
     expect(tester.takeException(), isNull);

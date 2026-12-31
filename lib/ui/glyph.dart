@@ -22,6 +22,9 @@ class Glyph extends StatelessWidget {
   static const close = 'M6 6 L18 18 M18 6 L6 18';
   static const heart = 'M12 20 C7 16.5 3.5 13 3.5 9 a4.5 4.5 0 0 1 8.5 -2 a4.5 4.5 0 0 1 8.5 2 c0 4 -3.5 7.5 -8.5 11 Z';
 
+  /// A picture in a scanner's frame.
+  static const scan = 'M4 8 V6 a2 2 0 0 1 2 -2 H8 M16 4 H18 a2 2 0 0 1 2 2 V8 M20 16 V18 a2 2 0 0 1 -2 2 H16 M8 20 H6 a2 2 0 0 1 -2 -2 V16 M8 10 H16 M8 14 H13';
+
   final String path;
   final double size;
   final Color color;

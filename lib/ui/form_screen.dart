@@ -671,7 +671,22 @@ class _FormScreenState extends State<FormScreen> {
           SafeArea(
             child: Column(
               children: [
-                if (cramped) const SizedBox.shrink() else TopBar(old == null ? 'New subscription' : 'Edit subscription'),
+                if (cramped) const SizedBox.shrink() else TopBar(
+                  old == null ? 'New subscription' : 'Edit subscription',
+                  action: old != null || widget.copy != null
+                      ? null
+                      : Pill(
+                          label: 'Fill from a screenshot',
+                          onTap: _scan,
+                          // Dimmed while a picture is being read.
+                          child: AnimatedOpacity(
+                            duration: Puff.off(context) ? Duration.zero : Puff.glide,
+                            curve: Puff.glideCurve,
+                            opacity: _reading ? .35 : 1,
+                            child: const Glyph(Glyph.scan, size: 20),
+                          ),
+                        ),
+                ),
                 Expanded(
                   child: FadeTop(child: ListView(
                     padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
@@ -738,14 +753,6 @@ class _FormScreenState extends State<FormScreen> {
                         ),
                       ),
                       if (old == null && widget.copy == null) ...[
-                        Center(
-                          child: Pill(
-                            label: 'Fill from a screenshot',
-                            color: const Color(0x14FFFFFF),
-                            onTap: _scan,
-                            child: Text(_reading ? 'Reading…' : 'Fill from a screenshot', style: bold.copyWith(fontSize: 13)),
-                          ),
-                        ),
                         AnimatedSize(
                           duration: Puff.off(context) ? Duration.zero : Puff.glide,
                           curve: Puff.glideCurve,

@@ -401,10 +401,13 @@ class Floating extends StatelessWidget {
 
 /// The "Cancel  Title" bar of the add screens.
 class TopBar extends StatelessWidget {
-  const TopBar(this.title, {super.key, this.back = 'Cancel'});
+  const TopBar(this.title, {super.key, this.back = 'Cancel', this.action});
 
   final String title;
   final String back;
+
+  /// Stands opposite [back].
+  final Widget? action;
 
   @override
   Widget build(BuildContext context) => Padding(
@@ -429,7 +432,7 @@ class TopBar extends StatelessWidget {
         Expanded(
           child: FittedBox(fit: BoxFit.scaleDown, child: Text(title, style: bold.copyWith(fontSize: 16))),
         ),
-        const SizedBox(width: 86),
+        SizedBox(width: 86, child: Align(alignment: Alignment.centerRight, child: action)),
       ],
     ),
   );
