@@ -198,11 +198,9 @@ class _PaymentHistoryState extends State<PaymentHistory> {
                 child: ClipRRect(
                   borderRadius: corner(8),
                   // Pinch to read the small print.
-                  child: InteractiveViewer(maxScale: 5, child: Image.memory(picture, fit: BoxFit.contain, semanticLabel: 'Receipt')),
+                  child: InteractiveViewer(maxScale: 5, child: Image.memory(picture, fit: BoxFit.contain, semanticLabel: 'Receipt', errorBuilder: (_, _, _) => const Text("Couldn't show that picture."))),
                 ),
               ),
-            const SizedBox(height: 8),
-            const Text('Kept on this phone only, not in backups.', style: dim),
           ],
         ),
         actions: [('Close', () => Navigator.pop(context), Kind.main)],

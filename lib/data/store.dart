@@ -325,6 +325,11 @@ class Store extends ChangeNotifier {
   String? receiptFor(String id, DateTime charge) => _receipts[_receiptKey(id, charge)];
 
   Future<void> setReceipt(String id, DateTime charge, String? file) async {
+    await _keepReceiptAs(id, charge, file);
+    await autoBackup();
+  }
+
+  Future<void> _keepReceiptAs(String id, DateTime charge, String? file) async {
     final all = _receipts;
     final key = _receiptKey(id, charge);
     file == null ? all.remove(key) : all[key] = file;
@@ -514,10 +519,16 @@ class Store extends ChangeNotifier {
   /// Charged from [from] to [to] and not marked paid.
   num _left(DateTime from, DateTime to) => sumHome(_together(shown.expand((s) {
     final paid = s.paidTo;
+    // Gone past by a later mark, and still owed.
+    final missed = [
+      for (final d in s.passed)
+        if (paid != null && d.isBefore(paid) && !d.isBefore(from) && !d.isAfter(to) && !(d == today && s.stoppedOn(today))) s.totalsBetween(d, d),
+    ];
     final after = paid == null || paid.isBefore(from) ? from : DateTime(paid.year, paid.month, paid.day + 1);
     // The charge on the day of cancelling or pausing has been taken.
-    if (!s.stoppedOn(today) || after.isAfter(today) || to.isBefore(today)) return [s.totalsBetween(after, to)];
+    if (!s.stoppedOn(today) || after.isAfter(today) || to.isBefore(today)) return [s.totalsBetween(after, to), ...missed];
     return [
+      ...missed,
       s.totalsBetween(after, DateTime(today.year, today.month, today.day - 1)),
       s.totalsBetween(DateTime(today.year, today.month, today.day + 1), to),
     ];
@@ -895,7 +906,7 @@ class Store extends ChangeNotifier {
       // An empty list never replaces a backup.
       if (folder == null || _items.isEmpty) break;
       final day = today.toIso8601String().substring(0, 10);
-      final text = writeBackup(backup());
+      final text = await backupText();
       if (_tried == '$folder $day $text') break;
       _tried = '$folder $day $text';
       final failed = autoFailed;
@@ -918,6 +929,77 @@ class Store extends ChangeNotifier {
       }
     }
     if (changed) notifyListeners();
+  }
+
+  /// Whether receipt pictures go into backups made on this phone.
+  bool get receiptsInBackup => _prefs.getBool('receiptsInBackup') ?? true;
+  Future<void> setReceiptsInBackup(bool v) async {
+    await _put(() => _prefs.setBool('receiptsInBackup', v));
+    notifyListeners();
+    await autoBackup(again: true);
+  }
+
+  final _pictures = <String, String>{};
+
+  /// How many pictures the last backup had no room for.
+  var receiptsLeftOut = 0;
+
+  /// [backup] as a file, with the newest receipt pictures that fit.
+  Future<String> backupText() async {
+    final pictures = <Map<String, String>>[];
+    var size = 0, left = 0;
+    if (receiptsInBackup) {
+      final newest = _receipts.entries.toList()..sort((a, b) => b.key.split('|').last.compareTo(a.key.split('|').last));
+      for (final e in newest) {
+        final at = e.key.lastIndexOf('|');
+        final id = e.key.substring(0, at);
+        if (indexOf(id) < 0) continue;
+        var jpg = _pictures[e.value];
+        if (jpg == null) {
+          final bytes = await readReceiptPicture(e.value);
+          if (bytes == null) continue;
+          jpg = _pictures[e.value] = base64Encode(bytes);
+        }
+        if (jpg.length > maxPictureText || size + jpg.length > maxReceiptText) {
+          left++;
+          continue;
+        }
+        size += jpg.length;
+        pictures.add({'id': id, 'charge': e.key.substring(at + 1), 'jpg': jpg});
+      }
+    }
+    receiptsLeftOut = left;
+    return writeBackup(backup(), receipts: pictures);
+  }
+
+  /// Which picture is on which payment, to put back if a restore is undone.
+  Map<String, String> get receiptMarks => _receipts;
+
+  Future<void> putReceiptMarks(Map<String, String> marks) async {
+    await _put(() => _prefs.setString('receipts', jsonEncode(marks)));
+    notifyListeners();
+    await autoBackup();
+  }
+
+  /// Puts back the pictures of the subscriptions now saved. Answers how many
+  /// couldn't be kept.
+  Future<int> restoreReceipts(List<ReceiptPicture> found) async {
+    final stamp = DateTime.now().microsecondsSinceEpoch;
+    final marks = _receipts;
+    var failed = 0, kept = 0;
+    for (final (i, r) in found.indexed) {
+      if (indexOf(r.id) < 0) continue;
+      final name = 'r${stamp}x$i.jpg';
+      if (await putReceiptPicture(name, r.jpg)) {
+        marks[_receiptKey(r.id, r.charge)] = name;
+        kept++;
+      } else {
+        failed++;
+      }
+    }
+    // Saved once: every save rewrites the automatic backup.
+    if (kept > 0) await putReceiptMarks(marks);
+    return failed;
   }
 
   Backup backup() => (

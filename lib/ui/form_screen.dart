@@ -382,7 +382,7 @@ class _FormScreenState extends State<FormScreen> {
     context,
     (context) => PuffDialog(
       title: 'You already have ${s.name}',
-      content: Text('Mark the ${shortDate(day)} ${day.year} payment as paid, at ${money(got.charged, got.chargedIn, true)}?${_already(s, day)} The picture is kept with it, on this phone only.'),
+      content: Text('Mark the ${shortDate(day)} ${day.year} payment as paid, at ${money(got.charged, got.chargedIn, true)}?${_already(s, day)} The picture is kept with it.'),
       actions: [
         ('Cancel', () => Navigator.pop(context), Kind.plain),
         ('Add as new', () => Navigator.pop(context, false), Kind.plain),
@@ -649,6 +649,7 @@ class _FormScreenState extends State<FormScreen> {
             : [for (final p in was.pauses) if (p.to == null || !p.from.isBefore(was.first)) p],
         tax: _taxed,
         skipped: was?.skipped ?? const [],
+        passed: was?.passed ?? const [],
         paidTo: was?.paidTo,
         payments: was?.payments ?? const [],
         // Just added, so there is nothing to ask about yet.

@@ -14,6 +14,7 @@ import '../puff/puff.dart';
 import 'lock.dart';
 import 'parts.dart';
 import 'service_icon.dart';
+import 'controls.dart';
 import 'kit.dart';
 import 'feel.dart';
 import 'theme.dart';
@@ -34,6 +35,7 @@ class _BackupControlsState extends State<BackupControls> {
 
   /// What was there before the last Replace, while this screen is open.
   Backup? _before;
+  var _marks = <String, String>{};
 
   /// The ones the last import added, while this screen is open.
   Set<String>? _added;
@@ -77,8 +79,9 @@ class _BackupControlsState extends State<BackupControls> {
     final t = store.today;
     String two(int v) => '$v'.padLeft(2, '0');
     steppingOut = true;
-    final saved = await saveFile('subie-${t.year}-${two(t.month)}-${two(t.day)}.json', writeBackup(store.backup()));
-    return saved ? 'Saved ${_count(store.items.length)}.' : null;
+    final saved = await saveFile('subie-${t.year}-${two(t.month)}-${two(t.day)}.json', await store.backupText());
+    final left = store.receiptsLeftOut;
+    return saved ? 'Saved ${_count(store.items.length)}.${left > 0 ? ' $left older receipt ${left == 1 ? 'picture' : 'pictures'} did not fit.' : ''}' : null;
   }
 
   Future<String?> _export() async {
@@ -162,12 +165,15 @@ class _BackupControlsState extends State<BackupControls> {
       replace = choice;
     }
     final before = replace && store.items.isNotEmpty ? store.backup() : null;
+    final marks = store.receiptMarks;
     await store.restore(found, replace: replace);
+    final lost = await store.restoreReceipts(backupReceipts(text));
     // What was deleted before belongs to the list as it was.
     clearUndo();
     _before = before;
+    _marks = marks;
     _added = null;
-    return 'Restored ${_count(found.items.length)}.';
+    return 'Restored ${_count(found.items.length)}.${lost > 0 ? " $lost receipt ${lost == 1 ? 'picture' : 'pictures'} couldn't be saved." : ''}';
   }
 
   Future<String?> _import() async {
@@ -237,6 +243,7 @@ class _BackupControlsState extends State<BackupControls> {
   Future<String?> _undo() async {
     Buzz.pick();
     await store.restore(_before!, replace: true);
+    await store.putReceiptMarks(_marks);
     _before = null;
     return 'Put back as it was.';
   }
@@ -248,7 +255,11 @@ class _BackupControlsState extends State<BackupControls> {
       const SizedBox(height: 8),
       ActionRows(radius: 6, [_row('Back up', _backUp), _row('Restore', _restore), _row('Export to CSV', _export), _row('Import from CSV', _import), if (_before != null) _row('Undo restore', _undo), if (_added != null) _row('Undo import', _undoImport)]),
       const SizedBox(height: 8),
-      const Text('Saves your subscriptions to a file you choose. Keep a copy somewhere other than this phone. A CSV to import needs Name and Price columns. Receipt pictures stay on this phone and are not in backups.', style: dim),
+      const Text('Saves your subscriptions to a file you choose. Keep a copy somewhere other than this phone. A CSV to import needs Name and Price columns.', style: dim),
+      MergeSemantics(
+        child: SettingLine('Include receipt pictures', Toggle(value: store.receiptsInBackup, onChanged: store.setReceiptsInBackup)),
+      ),
+      const Text('They can show card and transaction numbers, so keep such a backup somewhere private. A CSV never has them.', style: dim),
       const SizedBox(height: 16),
       _auto(),
       if (_said != null) Said(_said!),

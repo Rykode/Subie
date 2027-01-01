@@ -12,12 +12,54 @@ import 'subscription.dart';
 
 typedef Backup = ({List<Subscription> items, Map<String, Object?> settings});
 
-String writeBackup(Backup b) => const JsonEncoder.withIndent(' ').convert({
+String writeBackup(Backup b, {List<Map<String, String>> receipts = const []}) => const JsonEncoder.withIndent(' ').convert({
   'app': 'subie',
   'version': 1,
   'subscriptions': [for (final s in b.items) s.toJson()],
   'settings': b.settings,
+  if (receipts.isNotEmpty) 'receipts': receipts,
 });
+
+/// The most that receipt pictures may take of a backup, so that it still reads.
+const maxReceiptText = 24 * 1024 * 1024;
+
+/// The most one picture may be: 8 MB, as text.
+const maxPictureText = 8 * 1024 * 1024 * 4 ~/ 3;
+
+typedef ReceiptPicture = ({String id, DateTime charge, Uint8List jpg});
+
+/// The receipt pictures a backup carries; one that can't be read is left out.
+List<ReceiptPicture> backupReceipts(String text) {
+  final out = <ReceiptPicture>[];
+  try {
+    final data = jsonDecode(text.startsWith('\uFEFF') ? text.substring(1) : text) as Map;
+    // Far more than would fit a backup Subie wrote.
+    for (final r in (data['receipts'] as List? ?? const []).take(2000)) {
+      if (r case {'id': final String id, 'charge': final String charge, 'jpg': final String jpg} when jpg.length <= maxPictureText) {
+        try {
+          final bytes = base64Decode(jpg);
+          // Only what starts as a JPEG does.
+          if (bytes.length < 3 || bytes[0] != 0xFF || bytes[1] != 0xD8) continue;
+          out.add((id: id, charge: DateTime.parse(charge), jpg: bytes));
+        } on FormatException {
+          continue;
+        }
+      }
+    }
+  } catch (_) {
+    // The rest of the file has been read and judged already.
+  }
+  return out;
+}
+
+/// Writes a picture brought back by a restore. False if it couldn't.
+Future<bool> putReceiptPicture(String name, Uint8List jpg) async {
+  try {
+    return await _files.invokeMethod<bool>('putReceipt', {'name': name, 'bytes': jpg}) ?? false;
+  } catch (_) {
+    return false;
+  }
+}
 
 /// The whole file or nothing: one bad entry rejects it, so a restore never
 /// lands half done. Throws [FormatException] with words for the screen.
@@ -71,6 +113,8 @@ bool _sensible(Subscription s) {
       s.payments.length <= maxPayments &&
       s.skipped.length <= maxPayments &&
       s.skipped.every(date) &&
+      s.passed.length <= maxPayments &&
+      s.passed.every(date) &&
       s.payments.every((p) => date(p.charge) && currencies.containsKey(p.currency) && p.amount >= 0 && p.amount <= maxAmount * (1 + maxTax / 100)) &&
       s.earlier.every((p) => date(p.until) && (p.first == null || date(p.first!)) && currencies.containsKey(p.currency) && p.amount >= 0 && p.amount <= maxAmount && p.tax >= 0 && p.tax <= maxTax) &&
       s.reminders.every((d) => d >= 0 && d <= 365) &&

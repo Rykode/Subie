@@ -165,6 +165,23 @@ class SubieActivity : FlutterActivity() {
                 return@setMethodCallHandler readPicture(Uri.fromFile(copy), result) { copy.delete() }
             }
             if (call.method == "keepReceipt") return@setMethodCallHandler keepReceipt(call.argument("name")!!, result)
+            if (call.method == "putReceipt") {
+                val file = receipt(call.argument<String>("name")!!)
+                val bytes = call.argument<ByteArray>("bytes")!!
+                if (file == null || bytes.size > 8 * 1024 * 1024) return@setMethodCallHandler result.success(false)
+                writer.execute {
+                    val kept = try {
+                        file.parentFile?.mkdirs()
+                        file.writeBytes(bytes)
+                        true
+                    } catch (e: Exception) {
+                        file.delete()
+                        false
+                    }
+                    runOnUiThread { result.success(kept) }
+                }
+                return@setMethodCallHandler
+            }
             if (call.method == "receipt") {
                 val file = receipt(call.argument("name")!!)
                 return@setMethodCallHandler result.success(if (file?.exists() == true) file.readBytes() else null)
@@ -541,7 +558,7 @@ class SubieActivity : FlutterActivity() {
         Thread {
             try {
                 val bytes = contentResolver.openInputStream(uri)!!.use { it.readBytes() }
-                require(bytes.size <= LIMIT)
+                require(bytes.size <= PHOTO_LIMIT)
                 runOnUiThread { result.success(bytes) }
             } catch (e: Throwable) {
                 runOnUiThread { result.error("photo", "Couldn't read that picture.", null) }
@@ -558,6 +575,7 @@ class SubieActivity : FlutterActivity() {
         const val SCAN = 75
         const val KEEPING = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
         val AUTO = Regex("subie-auto-\\d{4}-\\d{2}-\\d{2}\\.json")
-        const val LIMIT = 20 * 1024 * 1024
+        const val LIMIT = 32 * 1024 * 1024
+        const val PHOTO_LIMIT = 20 * 1024 * 1024
     }
 }

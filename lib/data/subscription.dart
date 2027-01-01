@@ -68,6 +68,7 @@ class Subscription {
     this.checked,
     this.tax = 0,
     this.skipped = const [],
+    this.passed = const [],
   });
 
   final String id;
@@ -75,6 +76,10 @@ class Subscription {
   /// Charges that never happened: a free month, or one refunded. Oldest first.
   final List<DateTime> skipped;
   bool isSkipped(DateTime d) => skipped.contains(d);
+
+  /// Charges before [paidTo] that were gone past without being marked: marking
+  /// a later one says nothing about them. Oldest first.
+  final List<DateTime> passed;
 
   Subscription skip(DateTime charge) => _skipping({...skipped, day(charge)});
   Subscription unskip(DateTime charge) => _skipping({...skipped}..remove(day(charge)));
@@ -105,7 +110,7 @@ class Subscription {
 
   /// Charges up to this day have been marked paid, ahead of their time or on it.
   final DateTime? paidTo;
-  bool isPaid(DateTime d) => paidTo != null && !d.isAfter(paidTo!);
+  bool isPaid(DateTime d) => paidTo != null && !d.isAfter(paidTo!) && !passed.contains(d);
 
   /// What the bank adds on top, in percent.
   final double tax;
@@ -140,8 +145,15 @@ class Subscription {
     final d = day(charge);
     final cost = paid ?? _listPrice(d);
     final kept = [for (final p in payments) if (p.charge != d) p, (charge: d, amount: cost.amount, currency: cost.currency)]..sort((a, b) => a.charge.compareTo(b.charge));
+    // Skipped ones too: one put back later hasn't been paid either.
+    final gone = {...passed}..remove(d);
+    final from = paidTo;
+    if (from == null || d.isAfter(from)) {
+      gone.addAll(chargesBetween(from == null ? start : DateTime(from.year, from.month, from.day + 1), DateTime(d.year, d.month, d.day - 1), withSkipped: true));
+    }
     return Subscription.fromJson({
       ...toJson(),
+      'passed': _days(gone),
       'paidTo': (paidTo == null || d.isAfter(paidTo!) ? d : paidTo!).toIso8601String(),
       'payments': _paid(kept.length > maxPayments ? kept.sublist(kept.length - maxPayments) : kept),
       'skipped': [for (final x in skipped) if (x != d) x.toIso8601String()],
@@ -155,21 +167,34 @@ class Subscription {
     return Subscription.fromJson({...toJson(), 'amount': to}).repriced(this);
   }
 
-  /// Takes the mark off [charge] and anything after it. [back] is how far it
-  /// was paid before, which may not have been written down as a payment.
+  /// Takes the mark off [charge] alone. [back] is how far it was paid before,
+  /// which may not have been written down as a payment.
   Subscription unpay(DateTime charge, [DateTime? back]) {
     final d = day(charge);
-    // Already taken off, along with an earlier one.
-    if ((paidTo == null || paidTo!.isBefore(d)) && !payments.any((p) => !p.charge.isBefore(d))) return this;
-    final kept = [for (final p in payments) if (p.charge.isBefore(d)) p];
-    // Paid up to what is still written down, or to an older mark before this one.
-    var to = paidTo != null && paidTo!.isBefore(d) ? paidTo : (kept.isEmpty ? null : kept.last.charge);
-    if (back != null && back.isBefore(d) && (to == null || back.isAfter(to))) to = back;
+    if (!isPaid(d) && !payments.any((p) => p.charge == d)) return this;
+    final kept = [for (final p in payments) if (p.charge != d) p];
+    var to = paidTo;
+    final gone = {...passed};
+    if (to != null && d.isBefore(to)) {
+      // A later one stays marked, so this one is only gone past.
+      gone.add(d);
+    } else {
+      // Paid up to what is still written down, or to an older mark before this one.
+      to = kept.isEmpty ? null : kept.last.charge;
+      if (back != null && back.isBefore(d) && !passed.contains(back) && (to == null || back.isAfter(to))) to = back;
+    }
     return Subscription.fromJson({
       ...toJson(),
       'paidTo': to?.toIso8601String(),
       'payments': _paid(kept),
+      'passed': _days([for (final x in gone) if (to != null && x.isBefore(to)) x]),
     });
+  }
+
+  /// For saving: in order, and the oldest let go of first.
+  static List<String> _days(Iterable<DateTime> v) {
+    final all = v.toList()..sort();
+    return [for (final d in all.length > maxPayments ? all.sublist(all.length - maxPayments) : all) d.toIso8601String()];
   }
 
   /// What was marked paid from the last price change on, at the price as it now
@@ -266,7 +291,17 @@ class Subscription {
         if (!kept.any((p) => p.charge == to)) skips.add(to.toIso8601String());
       }
     }
-    return Subscription.fromJson({...toJson(), 'paidTo': to?.toIso8601String(), 'payments': _paid(kept), 'skipped': skips.toList()});
+    // One gone past stays so, on whatever day it is now.
+    final gone = <DateTime>{};
+    for (final d in passed) {
+      var now = chargesBetween(d, d, withSkipped: true).firstOrNull;
+      if (now == null && corrected) {
+        final at = DateTime(d.year, d.month, d.day + shift);
+        now = chargesBetween(DateTime(at.year, at.month, at.day - reach), DateTime(at.year, at.month, at.day + reach), withSkipped: true).firstOrNull;
+      }
+      if (now != null && to != null && now.isBefore(to) && !kept.any((p) => p.charge == now)) gone.add(now);
+    }
+    return Subscription.fromJson({...toJson(), 'paidTo': to?.toIso8601String(), 'payments': _paid(kept), 'skipped': skips.toList(), 'passed': _days(gone)});
   }
 
   /// Forgets what it used to cost. Changes of billing stay, at today's price,
@@ -514,6 +549,8 @@ class Subscription {
     }
     if (!start.isAfter(to)) out.addAll(_charges(first, start, to, cycle, everyDays));
     if (!withSkipped && skipped.isNotEmpty) out.removeWhere(isSkipped);
+    // A later mark keeps a cancelled one going, but not for what was never paid.
+    if (cancelled case final c? when passed.isNotEmpty) out.removeWhere((d) => d.isAfter(c) && passed.contains(d));
     return out;
   }
 
@@ -578,7 +615,15 @@ class Subscription {
   Map<String, double> spent(DateTime today) {
     final yesterday = DateTime(today.year, today.month, today.day - 1);
     final paid = paidTo;
-    return totalsBetween(start, paid != null && paid.isAfter(yesterday) ? paid : yesterday);
+    final out = totalsBetween(start, paid != null && paid.isAfter(yesterday) ? paid : yesterday);
+    // One ahead that a later mark went past hasn't been spent.
+    for (final d in passed) {
+      if (!d.isAfter(yesterday)) continue;
+      for (final e in totalsBetween(d, d).entries) {
+        out[e.key] = (out[e.key] ?? 0) - e.value;
+      }
+    }
+    return out..removeWhere((_, v) => v.abs() < .0001);
   }
 
   /// Pauses or resumes as of [today]; what was charged before stays.
@@ -622,6 +667,7 @@ class Subscription {
     'tax': tax,
     'earlier': _earlierJson(earlier),
     if (skipped.isNotEmpty) 'skipped': [for (final d in skipped) d.toIso8601String()],
+    if (passed.isNotEmpty) 'passed': [for (final d in passed) d.toIso8601String()],
   };
 
   static List<List<Object?>> _earlierJson(List<Price> v) => [
@@ -673,6 +719,10 @@ class Subscription {
     list: switch (j['list'] as String?) { null || '' => 'Personal', final l => l },
     logo: j['logo'] as String?,
     skipped: [for (final d in j['skipped'] as List? ?? const []) day(DateTime.parse(d as String))]..sort(),
+    // Only ever before the mark, and once each.
+    passed: j['paidTo'] == null
+        ? const []
+        : ({for (final d in j['passed'] as List? ?? const []) day(DateTime.parse(d as String))}.where((d) => d.isBefore(day(DateTime.parse(j['paidTo']! as String)))).toList()..sort()),
     pauses: [
       for (final p in j['pauses'] as List? ?? const [])
         (
