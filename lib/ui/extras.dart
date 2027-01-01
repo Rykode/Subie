@@ -4,13 +4,16 @@ library;
 
 import 'package:flutter/material.dart';
 
+import '../data/backup.dart';
 import '../data/links.dart';
 import '../data/store.dart';
 import '../data/subscription.dart';
 import '../puff/puff.dart';
 import 'currency_controls.dart';
+import 'glyph.dart';
 import 'parts.dart';
 import 'kit.dart';
+import 'feel.dart';
 import 'theme.dart';
 
 const _good = Color(0xFF86EFAC);
@@ -42,7 +45,7 @@ class UseCard extends StatelessWidget {
     final s = store.toAsk;
     Widget sized(Widget child) => Puff.off(context)
         ? child
-        : AnimatedSize(duration: const Duration(milliseconds: 267), curve: Puff.expo, alignment: Alignment.topCenter, child: child);
+        : AnimatedSize(duration: Puff.unfold, curve: Puff.expo, alignment: Alignment.topCenter, child: child);
     return sized(
       s == null
           ? const SizedBox(width: double.infinity)
@@ -53,7 +56,7 @@ class UseCard extends StatelessWidget {
                 width: double.infinity,
                 margin: const EdgeInsets.only(top: 24),
                 padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(color: card, borderRadius: BorderRadius.circular(10)),
+                decoration: BoxDecoration(color: card, borderRadius: corner(10)),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -118,7 +121,10 @@ class _SpendBarsState extends State<SpendBars> {
                   label: '${months[i]}, ${homeMoney(amounts[i])}',
                   child: GestureDetector(
                     behavior: HitTestBehavior.opaque,
-                    onTap: () => setState(() => _picked = i),
+                    onTap: () {
+                      Buzz.pick();
+                      setState(() => _picked = i);
+                    },
                     child: ExcludeSemantics(
                       child: Column(
                         children: [
@@ -135,7 +141,7 @@ class _SpendBarsState extends State<SpendBars> {
                                   margin: const EdgeInsets.symmetric(horizontal: 4),
                                   decoration: BoxDecoration(
                                     color: i == at ? accent : const Color(0x33FFFFFF),
-                                    borderRadius: BorderRadius.circular(4),
+                                    borderRadius: corner(4),
                                   ),
                                 ),
                               ),
@@ -158,10 +164,13 @@ class _SpendBarsState extends State<SpendBars> {
 
 /// What each charge was, newest first; the ones marked paid say so.
 class PaymentHistory extends StatefulWidget {
-  const PaymentHistory(this.sub, {super.key, required this.today});
+  const PaymentHistory(this.sub, {super.key, required this.today, this.store});
 
   final Subscription sub;
   final DateTime today;
+
+  /// Where the receipt pictures are looked up; without it none are offered.
+  final Store? store;
 
   @override
   State<PaymentHistory> createState() => _PaymentHistoryState();
@@ -171,6 +180,36 @@ class _PaymentHistoryState extends State<PaymentHistory> {
   static const _few = 4;
   var _all = false;
 
+  Future<void> _showReceipt(BuildContext context, DateTime charge, String file) async {
+    final picture = await readReceiptPicture(file);
+    if (!context.mounted) return;
+    await showPuffDialog<void>(
+      context,
+      (context) => PuffDialog(
+        title: 'Receipt, ${shortDate(charge)} ${charge.year}',
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (picture == null)
+              const Text("Couldn't find that picture.")
+            else
+              ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * .55),
+                child: ClipRRect(
+                  borderRadius: corner(8),
+                  // Pinch to read the small print.
+                  child: InteractiveViewer(maxScale: 5, child: Image.memory(picture, fit: BoxFit.contain, semanticLabel: 'Receipt')),
+                ),
+              ),
+            const SizedBox(height: 8),
+            const Text('Kept on this phone only, not in backups.', style: dim),
+          ],
+        ),
+        actions: [('Close', () => Navigator.pop(context), Kind.main)],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final all = widget.sub.history(widget.today);
@@ -178,7 +217,7 @@ class _PaymentHistoryState extends State<PaymentHistory> {
     return Container(
       margin: const EdgeInsets.only(top: 12),
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      decoration: BoxDecoration(color: const Color(0x14FFFFFF), borderRadius: BorderRadius.circular(8)),
+      decoration: BoxDecoration(color: const Color(0x14FFFFFF), borderRadius: corner(8)),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -192,12 +231,17 @@ class _PaymentHistoryState extends State<PaymentHistory> {
                   Expanded(
                     child: Text('${shortDate(p.charge)} ${p.charge.year}', style: const TextStyle(color: pale, fontSize: 14, fontWeight: FontWeight.w500)),
                   ),
+                  if (widget.store?.receiptFor(widget.sub.id, p.charge) case final file?)
+                    IconTap(Glyph.scan, 'Receipt for ${shortDate(p.charge)} ${p.charge.year}', size: 18, () => _showReceipt(context, p.charge, file)),
                   if (p.paid) const Padding(padding: EdgeInsets.only(right: 8), child: Text('Paid', style: TextStyle(color: _good, fontSize: 13, fontWeight: FontWeight.w500))),
-                  // Shrinks rather than overflows at large text sizes.
-                  ConstrainedBox(
-                    constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * .32),
-                    child: FittedBox(fit: BoxFit.scaleDown, child: Text(money(p.amount, p.currency), style: bold.copyWith(fontSize: 14, fontFeatures: figures))),
-                  ),
+                  if (widget.sub.isSkipped(p.charge))
+                    const Text('Skipped', style: TextStyle(color: soft, fontSize: 13, fontWeight: FontWeight.w500))
+                  else
+                    // Shrinks rather than overflows at large text sizes.
+                    ConstrainedBox(
+                      constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * .32),
+                      child: FittedBox(fit: BoxFit.scaleDown, child: Text(money(p.amount, p.currency), style: bold.copyWith(fontSize: 14, fontFeatures: figures))),
+                    ),
                 ],
               ),
             ),
@@ -211,7 +255,10 @@ class _PaymentHistoryState extends State<PaymentHistory> {
 
 /// Types in one number. Empty or 0 turns it off. Pops with the number.
 class NumberDialog extends StatefulWidget {
-  const NumberDialog({super.key, required this.title, required this.value, this.prefix, this.suffix, this.hint = '', this.decimal = false, this.percent = true});
+  const NumberDialog({super.key, required this.title, required this.value, this.prefix, this.suffix, this.hint = '', this.decimal = false, this.percent = true, this.code});
+
+  /// The currency of an amount, when it isn't [home].
+  final String? code;
 
   final String title;
   final num value;
@@ -245,7 +292,7 @@ class _NumberDialogState extends State<NumberDialog> {
       controller: _text,
       autofocus: true,
       keyboardType: TextInputType.numberWithOptions(decimal: widget.decimal),
-      inputFormatters: [!widget.decimal ? wholeInput : widget.percent ? percentInput : decimalInput],
+      inputFormatters: [!widget.decimal ? wholeInput : widget.percent ? percentInput : mils.contains(widget.code ?? home) ? milsInput : decimalInput],
       style: bold.copyWith(fontSize: 16, color: ink),
       contextMenuBuilder: fieldMenu,
       decoration: field(prefix: widget.prefix, suffix: widget.suffix, hint: widget.hint),

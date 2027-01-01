@@ -69,6 +69,8 @@ bool _sensible(Subscription s) {
       (s.cardEnds == null || date(s.cardEnds!)) &&
       (s.checked == null || date(s.checked!)) &&
       s.payments.length <= maxPayments &&
+      s.skipped.length <= maxPayments &&
+      s.skipped.every(date) &&
       s.payments.every((p) => date(p.charge) && currencies.containsKey(p.currency) && p.amount >= 0 && p.amount <= maxAmount * (1 + maxTax / 100)) &&
       s.earlier.every((p) => date(p.until) && (p.first == null || date(p.first!)) && currencies.containsKey(p.currency) && p.amount >= 0 && p.amount <= maxAmount && p.tax >= 0 && p.tax <= maxTax) &&
       s.reminders.every((d) => d >= 0 && d <= 365) &&
@@ -86,7 +88,7 @@ String writeCsv(List<Subscription> items, Rates rates, DateTime today) {
 
   String day(DateTime? d) => d == null ? '' : d.toIso8601String().substring(0, 10);
   return [
-    ['Name', 'Price', 'Currency', 'Billed', 'Split between', 'Bank charges %', 'Your share', 'Your share in $home', 'Status', 'Next payment', 'Started', 'Category', 'List', 'Pay with', 'Note', 'Counted from', 'Paused on', 'Cancelled on'],
+    ['Name', 'Price', 'Currency', 'Billed', 'Split between', 'Bank charges %', 'Your share', 'Your share in $home', 'Status', 'Next payment', 'Started', 'Category', 'List', 'Pay with', 'Description', 'Counted from', 'Paused on', 'Cancelled on', 'Skipped'],
     for (final s in items)
       [
         s.name,
@@ -95,7 +97,7 @@ String writeCsv(List<Subscription> items, Rates rates, DateTime today) {
         switch (s.cycle) { Cycle.monthly => 'Monthly', Cycle.yearly => 'Yearly', Cycle.once => 'One-time', Cycle.custom => 'Every ${s.everyDays} days' },
         s.people,
         s.tax,
-        double.parse(s.share.toStringAsFixed(2)),
+        double.parse(s.share.toStringAsFixed(mils.contains(s.currency) ? 3 : 2)),
         toHome(s.share, s.currency, rates),
         s.cancelled != null ? 'Cancelled' : s.paused ? 'Paused' : 'Active',
         day(s.next(today)),
@@ -107,11 +109,12 @@ String writeCsv(List<Subscription> items, Rates rates, DateTime today) {
         day(s.first),
         day(s.paused ? s.pauses.last.from : null),
         day(s.cancelled),
+        s.skipped.map(day).join('; '),
       ],
   ].map((row) => row.map(cell).join(',')).join('\r\n');
 }
 
-/// Android's own file picker (MainActivity.kt); no plugin needed.
+/// Android's own file picker (SubieActivity.kt); no plugin needed.
 const _files = MethodChannel('subie/files');
 
 /// False if the picker was closed without choosing.
@@ -159,6 +162,34 @@ Future<List<Seen>?> scanPicture({bool shared = false}) async {
               bottom: (m['bottom'] as num).toDouble(),
             ),
         ];
+}
+
+/// Keeps the picture read last as [name], where only this app can see it and
+/// Android's own backup never looks. False if it couldn't.
+Future<bool> keepReceipt(String name) async {
+  try {
+    return await _files.invokeMethod<bool>('keepReceipt', {'name': name}) ?? false;
+  } catch (_) {
+    return false;
+  }
+}
+
+/// Null if it is gone.
+Future<Uint8List?> readReceiptPicture(String name) async {
+  try {
+    return await _files.invokeMethod<Uint8List>('receipt', {'name': name});
+  } catch (_) {
+    return null;
+  }
+}
+
+/// Deletes every kept picture not named in [keep].
+Future<void> sweepReceiptPictures(List<String> keep) async {
+  try {
+    await _files.invokeMethod<void>('sweepReceipts', {'keep': keep});
+  } catch (_) {
+    // Off the phone there is nothing to delete.
+  }
 }
 
 /// Offers a PNG to other apps.

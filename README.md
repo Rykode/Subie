@@ -20,7 +20,8 @@ Dark only. No account and no server of its own: your data is kept on the phone.
 - Prices in any of the world's currencies, converted to the one you choose, with your bank's charges added as a percentage.
 - Price history, payment history and "mark as paid".
 - Pause, duplicate, or cancel and keep a record of what you save.
-- Your own lists and categories, notes, a cancel link and a card expiry warning.
+- Your own lists and categories, a description under each name, a cancel link and a card expiry warning.
+- Make it yours: accent colour, background, corners, app icon, calendar style, week start, home screen order, list spacing, motion and haptics.
 
 **Reminders**
 - Several per subscription, at a time you choose, with "Paid" and "Remind me tomorrow" on the notification.

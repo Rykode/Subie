@@ -11,6 +11,25 @@ import 'package:flutter/foundation.dart';
 /// The icon for [name] as base64, or null. Tests replace it.
 Future<String?> Function(String name) findLogo = _fromAppStore;
 
+/// How wide a saved logo is, read from a PNG's or a JPEG's own header.
+int? logoWidth(String? logo) {
+  if (logo == null || logo.isEmpty) return null;
+  try {
+    final b = base64Decode(logo);
+    if (b.length > 24 && b[0] == 0x89 && b[1] == 0x50) return (b[16] << 24) | (b[17] << 16) | (b[18] << 8) | b[19];
+    if (b.length < 4 || b[0] != 0xFF || b[1] != 0xD8) return null;
+    for (var i = 2; i + 9 < b.length && b[i] == 0xFF;) {
+      final marker = b[i + 1];
+      // A start of frame, which carries the size.
+      if (marker >= 0xC0 && marker <= 0xCF && marker != 0xC4 && marker != 0xC8 && marker != 0xCC) return (b[i + 7] << 8) | b[i + 8];
+      i += 2 + ((b[i + 2] << 8) | b[i + 3]);
+    }
+  } on FormatException {
+    // Not a picture.
+  }
+  return null;
+}
+
 /// Names too general to have one right logo.
 const _generic = {
   'gym', 'fitness', 'internet', 'wifi', 'wi fi', 'broadband', 'cloud', 'cloud storage', 'storage', 'ai',
@@ -106,7 +125,8 @@ Future<String?> _fromAppStore(String name) async {
         });
         final found = jsonDecode(utf8.decode(await _get(client, search))) as Map;
         final art = pickArtwork(name, found['results'] as List);
-        if (art != null) return base64Encode(await _get(client, Uri.parse(art)));
+        // The store lists a 100px picture; the same one is there at 256.
+        if (art != null) return base64Encode(await _get(client, Uri.parse(art.replaceFirst('100x100', '256x256'))));
       }
       return null;
     }

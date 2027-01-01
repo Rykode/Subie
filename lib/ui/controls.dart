@@ -6,8 +6,10 @@ import 'package:flutter/material.dart';
 import '../data/store.dart';
 import '../data/subscription.dart';
 import '../puff/puff.dart';
+import 'glyph.dart';
 import 'parts.dart';
 import 'kit.dart';
+import 'feel.dart';
 import 'theme.dart';
 
 /// Any number of reminders; none means never.
@@ -36,7 +38,10 @@ class ReminderChips extends StatelessWidget {
               Semantics(
                 selected: picked.contains(d),
                 child: Press(
-                  onTap: () => onToggle(d),
+                  onTap: () {
+                    Buzz.pick();
+                    onToggle(d);
+                  },
                   label: reminderName(d),
                   radius: 12,
                   child: AnimatedContainer(
@@ -46,7 +51,7 @@ class ReminderChips extends StatelessWidget {
                     padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                     decoration: BoxDecoration(
                       color: picked.contains(d) ? accent : raised,
-                      borderRadius: BorderRadius.circular(12),
+                      borderRadius: corner(12),
                     ),
                     child: ExcludeSemantics(
                       child: Text(reminderName(d), style: bold.copyWith(fontSize: 13, color: picked.contains(d) ? onAccent : ink)),
@@ -63,9 +68,12 @@ class ReminderChips extends StatelessWidget {
 
 /// On or off, the time of day, and a test.
 class NotificationControls extends StatefulWidget {
-  const NotificationControls({super.key, required this.store, this.radius = 8});
+  const NotificationControls({super.key, required this.store, this.radius = 8, this.words = false});
 
   final Store store;
+
+  /// Whether the sound and what reminders say are chosen here too.
+  final bool words;
 
   /// Of the test button: what nests in where this is shown.
   final double radius;
@@ -149,6 +157,35 @@ class _NotificationControlsState extends State<NotificationControls> {
               child: Text(time, style: bold.copyWith(fontSize: 14)),
             ),
           ),
+          if (widget.words) ...[
+          SettingLine(
+            'Sound',
+            Builder(
+              builder: (pill) => Pill(
+                label: 'Sound, ${Store.sounds[store.reminderSound]}',
+                color: const Color(0x1FFFFFFF),
+                onTap: () async {
+                  final v = await pickFrom<String>(pill, Store.sounds);
+                  if (v != null) await store.setReminderWords(sound: v);
+                },
+                child: Row(
+                  children: [
+                    Text(Store.sounds[store.reminderSound]!, style: bold.copyWith(fontSize: 14)),
+                    const SizedBox(width: 8),
+                    const Glyph(Glyph.upDown, size: 14),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          MergeSemantics(
+            child: SettingLine('Show the price', Toggle(value: store.priceInReminders, onChanged: (v) => store.setReminderWords(price: v))),
+          ),
+          MergeSemantics(
+            child: SettingLine('Free trial countdown', Toggle(value: store.trialCountdown, onChanged: (v) => store.setReminderWords(countdown: v))),
+          ),
+          const Text('Louder reminders 3 days and 1 day before a trial ends.', style: dim),
+          ],
           const SizedBox(height: 8),
           ActionRows(radius: widget.radius, [('Send a test', _test, ink)]),
           if (_said != null) Said(_said!),

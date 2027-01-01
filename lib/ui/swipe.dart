@@ -3,7 +3,6 @@
 library;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter/semantics.dart';
 
 import '../puff/puff.dart';
@@ -78,7 +77,6 @@ class _SwipeRowState extends State<SwipeRow> with SingleTickerProviderStateMixin
   void _run(SwipeAction a) {
     // The row slides back under the finger.
     holdTaps();
-    HapticFeedback.lightImpact();
     _settle(false);
     a.onTap();
   }
@@ -138,7 +136,7 @@ class _SwipeRowState extends State<SwipeRow> with SingleTickerProviderStateMixin
                                 radius: 10,
                                 child: Ink(
                                   height: double.infinity,
-                                  decoration: BoxDecoration(color: a.color, borderRadius: BorderRadius.circular(10)),
+                                  decoration: BoxDecoration(color: a.color, borderRadius: corner(10)),
                                   child: Center(
                                     child: ExcludeSemantics(
                                       child: Padding(

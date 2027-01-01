@@ -67,9 +67,23 @@ class Subscription {
     this.payments = const [],
     this.checked,
     this.tax = 0,
+    this.skipped = const [],
   });
 
   final String id;
+
+  /// Charges that never happened: a free month, or one refunded. Oldest first.
+  final List<DateTime> skipped;
+  bool isSkipped(DateTime d) => skipped.contains(d);
+
+  Subscription skip(DateTime charge) => _skipping({...skipped, day(charge)});
+  Subscription unskip(DateTime charge) => _skipping({...skipped}..remove(day(charge)));
+
+  Subscription _skipping(Set<DateTime> v) {
+    final all = v.toList()..sort();
+    // The oldest are let go of first.
+    return Subscription.fromJson({...toJson(), 'skipped': [for (final d in all.length > maxPayments ? all.sublist(all.length - maxPayments) : all) d.toIso8601String()]});
+  }
   final String name;
 
   /// Key into the drawn service icons.
@@ -82,6 +96,9 @@ class Subscription {
   final String currency;
 
   final String note;
+
+  /// The description on one line, to sit under the name.
+  String get about => note.trim().replaceAll(RegExp(r'\s+'), ' ');
 
   /// The page where it can be cancelled, as typed.
   final String cancelUrl;
@@ -127,15 +144,27 @@ class Subscription {
       ...toJson(),
       'paidTo': (paidTo == null || d.isAfter(paidTo!) ? d : paidTo!).toIso8601String(),
       'payments': _paid(kept.length > maxPayments ? kept.sublist(kept.length - maxPayments) : kept),
+      'skipped': [for (final x in skipped) if (x != d) x.toIso8601String()],
     });
   }
 
-  /// Takes the mark off [charge] and anything after it.
-  Subscription unpay(DateTime charge) {
+  /// The price is now [to]. With [changed] it really changed, so what was
+  /// charged before keeps its price; otherwise it had been typed wrong.
+  Subscription requoted(double to, DateTime today, {required bool changed}) {
+    if (changed && chargedBefore(today)) return priced(to, today, today: today);
+    return Subscription.fromJson({...toJson(), 'amount': to}).repriced(this);
+  }
+
+  /// Takes the mark off [charge] and anything after it. [back] is how far it
+  /// was paid before, which may not have been written down as a payment.
+  Subscription unpay(DateTime charge, [DateTime? back]) {
     final d = day(charge);
+    // Already taken off, along with an earlier one.
+    if ((paidTo == null || paidTo!.isBefore(d)) && !payments.any((p) => !p.charge.isBefore(d))) return this;
     final kept = [for (final p in payments) if (p.charge.isBefore(d)) p];
     // Paid up to what is still written down, or to an older mark before this one.
-    final to = paidTo != null && paidTo!.isBefore(d) ? paidTo : (kept.isEmpty ? null : kept.last.charge);
+    var to = paidTo != null && paidTo!.isBefore(d) ? paidTo : (kept.isEmpty ? null : kept.last.charge);
+    if (back != null && back.isBefore(d) && (to == null || back.isAfter(to))) to = back;
     return Subscription.fromJson({
       ...toJson(),
       'paidTo': to?.toIso8601String(),
@@ -150,7 +179,7 @@ class Subscription {
     bool keeps(Payment p) {
       if (was == null) return false;
       final listed = was._listPrice(p.charge);
-      return listed.currency != p.currency || (listed.amount - p.amount).abs() > .004;
+      return listed.currency != p.currency || (listed.amount - p.amount).abs() > (mils.contains(p.currency) ? .0004 : .004);
     }
 
     final since = earlier.isEmpty ? null : earlier.last.until;
@@ -168,7 +197,7 @@ class Subscription {
   /// that had been typed wrong, so a mark moves to the charge it was meant for.
   /// A change that really happened keeps what was paid and drops what was only
   /// paid ahead.
-  Subscription rescheduled(DateTime today, {required bool billing, required bool corrected}) {
+  Subscription rescheduled(DateTime today, {required bool billing, required bool corrected, DateTime? was}) {
     // A change of billing cancels what was only paid ahead.
     var kept = billing || !corrected ? [for (final p in payments) if (!p.charge.isAfter(today)) p] : payments;
     var to = paidTo;
@@ -181,25 +210,63 @@ class Subscription {
       Cycle.monthly => 20,
       Cycle.custom => everyDays < 2 ? 1 : everyDays ~/ 2,
     };
-    DateTime? nearest(DateTime d) {
+    // [at] is where to look for the charge that [d] was meant to be.
+    DateTime? nearest(DateTime d, DateTime at) {
       // What was paid by now can't turn into a charge that is still to come.
-      final end = DateTime(d.year, d.month, d.day + reach);
-      final near = chargesBetween(DateTime(d.year, d.month, d.day - reach), !d.isAfter(today) && end.isAfter(today) ? today : end);
+      var end = DateTime(at.year, at.month, at.day + reach);
+      if (!d.isAfter(today) && end.isAfter(today)) end = today;
+      final near = chargesBetween(DateTime(at.year, at.month, at.day - reach), end);
       // Nothing that close: the charge before it is the one that was paid.
       if (near.isEmpty) return d.isAfter(today) ? null : chargesBetween(first, d).lastOrNull;
-      int away(DateTime c) => c.difference(d).inHours.abs();
+      int away(DateTime c) => c.difference(at).inHours.abs();
       return near.reduce((a, b) => away(b) < away(a) ? b : a);
     }
 
     if (corrected) {
+      // The earliest mark off the schedule says how far the date was out, and
+      // the rest move by as much: the nth old charge becomes the nth new one,
+      // rather than each the one it happens to be closest to.
+      // [was], the first payment as it had been typed, says it outright.
+      int? shift = was == null ? null : DateTime.utc(first.year, first.month, first.day).difference(DateTime.utc(was.year, was.month, was.day)).inDays;
+      DateTime? follow(DateTime d) {
+        if (chargesBetween(d, d).isNotEmpty) return d;
+        if (shift case final n?) return nearest(d, DateTime(d.year, d.month, d.day + n));
+        final found = nearest(d, d);
+        if (found != null) shift = DateTime.utc(found.year, found.month, found.day).difference(DateTime.utc(d.year, d.month, d.day)).inDays;
+        return found;
+      }
+
       final moved = <DateTime, Payment>{};
-      for (final p in kept) {
-        if (nearest(p.charge) case final d?) moved.putIfAbsent(d, () => (charge: d, amount: p.amount, currency: p.currency));
+      // One already on a charge keeps its own amount; the others move in around it.
+      bool on(Payment p) => chargesBetween(p.charge, p.charge).isNotEmpty;
+      for (final p in [...kept.where(on), ...kept.where((p) => !on(p))]) {
+        if (follow(p.charge) case final d?) moved.putIfAbsent(d, () => (charge: d, amount: p.amount, currency: p.currency));
       }
       kept = moved.values.toList()..sort((a, b) => a.charge.compareTo(b.charge));
-      if (to != null) to = nearest(to) ?? to;
+      if (to != null) {
+        to = follow(to) ?? to;
+        // Never behind what is written down as paid.
+        if (kept.isNotEmpty && kept.last.charge.isAfter(to)) to = kept.last.charge;
+      }
     }
-    return Subscription.fromJson({...toJson(), 'paidTo': to?.toIso8601String(), 'payments': _paid(kept)});
+    // A skipped charge moves with a date put right; one that no longer falls
+    // on a charge day is forgotten.
+    final skips = <String>{};
+    final shift = was == null ? 0 : DateTime.utc(first.year, first.month, first.day).difference(DateTime.utc(was.year, was.month, was.day)).inDays;
+    for (final d in skipped) {
+      if (chargesBetween(d, d, withSkipped: true).isNotEmpty) {
+        skips.add(d.toIso8601String());
+      } else if (corrected) {
+        final at = DateTime(d.year, d.month, d.day + shift);
+        final near = chargesBetween(DateTime(at.year, at.month, at.day - reach), DateTime(at.year, at.month, at.day + reach), withSkipped: true);
+        int away(DateTime c) => c.difference(at).inHours.abs();
+        if (near.isEmpty) continue;
+        final to = near.reduce((a, b) => away(b) < away(a) ? b : a);
+        // What was paid was not skipped.
+        if (!kept.any((p) => p.charge == to)) skips.add(to.toIso8601String());
+      }
+    }
+    return Subscription.fromJson({...toJson(), 'paidTo': to?.toIso8601String(), 'payments': _paid(kept), 'skipped': skips.toList()});
   }
 
   /// Forgets what it used to cost. Changes of billing stay, at today's price,
@@ -221,13 +288,14 @@ class Subscription {
   /// Every charge up to [today], and any paid ahead, newest first.
   List<({DateTime charge, double amount, String currency, bool paid})> history(DateTime today) {
     final kept = {for (final p in payments) p.charge: p};
-    final days = {...chargesBetween(start, today), ...kept.keys}.toList()..sort((a, b) => b.compareTo(a));
+    // Skipped ones are listed too, to say so.
+    final days = {...chargesBetween(start, today), ...kept.keys, for (final d in skipped) if (chargesBetween(d, d, withSkipped: true).isNotEmpty) d}.toList()..sort((a, b) => b.compareTo(a));
     return [
       for (final d in days)
         if (kept[d] case final p?)
           (charge: d, amount: p.amount, currency: p.currency, paid: true)
         else
-          (charge: d, amount: priceOn(d).amount, currency: priceOn(d).currency, paid: d == paidTo),
+          (charge: d, amount: priceOn(d).amount, currency: priceOn(d).currency, paid: d == paidTo && !isSkipped(d)),
     ];
   }
 
@@ -430,8 +498,9 @@ class Subscription {
     return n < 0 ? 0 : n;
   }
 
-  /// Charge days from [from] to [to], both included. Days while paused don't count.
-  List<DateTime> chargesBetween(DateTime from, DateTime to) {
+  /// Charge days from [from] to [to], both included. Days while paused don't
+  /// count, nor do skipped ones unless asked for [withSkipped].
+  List<DateTime> chargesBetween(DateTime from, DateTime to, {bool withSkipped = false}) {
     final out = <DateTime>[];
     // A charge due on the day of cancelling has already been taken.
     if (_end case final end? when to.isAfter(end)) to = end;
@@ -444,6 +513,7 @@ class Subscription {
       start = p.until;
     }
     if (!start.isAfter(to)) out.addAll(_charges(first, start, to, cycle, everyDays));
+    if (!withSkipped && skipped.isNotEmpty) out.removeWhere(isSkipped);
     return out;
   }
 
@@ -475,8 +545,9 @@ class Subscription {
 
   DateTime? next(DateTime today) {
     if (paused || cancelled != null) return null;
-    if (cycle == Cycle.once) return first.isBefore(today) ? null : first;
-    final span = cycle == Cycle.custom ? everyDays : 367;
+    if (cycle == Cycle.once) return first.isBefore(today) || isSkipped(first) ? null : first;
+    // Far enough to get past every skipped one.
+    final span = (cycle == Cycle.custom ? everyDays : 367) * (skipped.length + 1);
     final after = first.isAfter(today) ? first : today;
     final found = chargesBetween(
       today,
@@ -550,6 +621,7 @@ class Subscription {
     'checked': checked?.toIso8601String(),
     'tax': tax,
     'earlier': _earlierJson(earlier),
+    if (skipped.isNotEmpty) 'skipped': [for (final d in skipped) d.toIso8601String()],
   };
 
   static List<List<Object?>> _earlierJson(List<Price> v) => [
@@ -600,6 +672,7 @@ class Subscription {
     payWith: j['payWith'] as String? ?? 'Bank card',
     list: switch (j['list'] as String?) { null || '' => 'Personal', final l => l },
     logo: j['logo'] as String?,
+    skipped: [for (final d in j['skipped'] as List? ?? const []) day(DateTime.parse(d as String))]..sort(),
     pauses: [
       for (final p in j['pauses'] as List? ?? const [])
         (
@@ -623,7 +696,17 @@ const months = [
   'August', 'September', 'October', 'November', 'December',
 ];
 
-String shortDate(DateTime d) => '${d.day} ${months[d.month - 1].substring(0, 3)}';
+/// How dates and amounts are written, chosen in Settings. Display only.
+bool monthFirst = false;
+bool wholeMoney = false;
+
+/// "8 Jan", or "Jan 8".
+String shortDate(DateTime d) => _dated(d, months[d.month - 1].substring(0, 3));
+
+/// "8 January", or "January 8".
+String longDate(DateTime d) => _dated(d, months[d.month - 1]);
+
+String _dated(DateTime d, String month) => monthFirst ? '$month ${d.day}' : '${d.day} $month';
 
 /// Far above any real rate; anything bigger is a damaged file.
 const maxRate = 1000000000;
@@ -637,21 +720,28 @@ typedef Rates = Map<String, double>;
 String _grouped(String digits) => digits.replaceAllMapped(RegExp(r'(\d)(?=(\d{3})+$)'), (m) => '${m[1]},');
 
 /// "Rs 14,249", "$9.99", "AED 40". In [home] unless told otherwise.
-String money(num v, [String? code]) {
+/// [exact] keeps the decimals whatever Settings says, as a rate or a question
+/// about a price needs.
+String money(num v, [String? code, bool exact = false]) {
   final symbol = currencies[code ?? home]?.$1 ?? code ?? home;
-  final parts = v.toStringAsFixed(2).split('.');
-  final number = parts[1] == '00' ? _grouped(parts[0]) : '${_grouped(parts[0])}.${parts[1]}';
+  // Rounded as a number first, so nothing is written as "-0".
+  final parts = wholeMoney && !exact ? ['${v.round()}', '0'] : v.toStringAsFixed(mils.contains(code ?? home) ? 3 : 2).split('.');
+  final number = int.parse(parts[1]) == 0 ? _grouped(parts[0]) : '${_grouped(parts[0])}.${parts[1]}';
   return RegExp(r'[A-Za-z]$').hasMatch(symbol) ? '$symbol $number' : '$symbol$number';
 }
 
-/// To what [home] is counted in: whole, or hundredths.
-num inUnits(num v) => whole.contains(home) ? v.round() : (v * 100).round() / 100;
+/// To what [home] is counted in: whole, hundredths or thousandths.
+num inUnits(num v) {
+  if (whole.contains(home)) return v.round();
+  final per = mils.contains(home) ? 1000 : 100;
+  return (v * per).round() / per;
+}
 
 String homeMoney(num n) => money(inUnits(n));
 
 /// A rate can be far below one, so it keeps four figures.
 String rateText(double r) {
-  if (r >= 1) return money(r);
+  if (r >= 1) return money(r, null, true);
   final symbol = currencies[home]?.$1 ?? home;
   // Enough places for four figures, never written with an exponent.
   final places = (3 - (log(r) / ln10).floor()).clamp(2, 20);

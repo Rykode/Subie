@@ -15,6 +15,7 @@ import 'lock.dart';
 import 'parts.dart';
 import 'service_icon.dart';
 import 'kit.dart';
+import 'feel.dart';
 import 'theme.dart';
 import 'toast.dart';
 
@@ -224,6 +225,7 @@ class _BackupControlsState extends State<BackupControls> {
   }
 
   Future<String?> _undoImport() async {
+    Buzz.pick();
     await store.removeAll(_added!);
     for (final (g, name) in _newGroups) {
       if (store.countIn(g, name) == 0) await store.removeGroup(g, name);
@@ -233,6 +235,7 @@ class _BackupControlsState extends State<BackupControls> {
   }
 
   Future<String?> _undo() async {
+    Buzz.pick();
     await store.restore(_before!, replace: true);
     _before = null;
     return 'Put back as it was.';
@@ -245,7 +248,7 @@ class _BackupControlsState extends State<BackupControls> {
       const SizedBox(height: 8),
       ActionRows(radius: 6, [_row('Back up', _backUp), _row('Restore', _restore), _row('Export to CSV', _export), _row('Import from CSV', _import), if (_before != null) _row('Undo restore', _undo), if (_added != null) _row('Undo import', _undoImport)]),
       const SizedBox(height: 8),
-      const Text('Saves your subscriptions to a file you choose. Keep a copy somewhere other than this phone. A CSV to import needs Name and Price columns.', style: dim),
+      const Text('Saves your subscriptions to a file you choose. Keep a copy somewhere other than this phone. A CSV to import needs Name and Price columns. Receipt pictures stay on this phone and are not in backups.', style: dim),
       const SizedBox(height: 16),
       _auto(),
       if (_said != null) Said(_said!),

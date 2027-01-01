@@ -4,7 +4,6 @@ library;
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../data/links.dart';
 import '../data/plan.dart';
@@ -20,6 +19,7 @@ import 'service_icon.dart';
 import 'kit.dart';
 import 'recap.dart';
 import 'theme.dart';
+import 'feel.dart';
 
 class DaySheet extends StatelessWidget {
   const DaySheet({super.key, required this.store, required this.date});
@@ -66,6 +66,7 @@ class DaySheet extends StatelessWidget {
                 child: SubRow(
                   subs[i],
                   rates: store.rates,
+                  marks: store.marks(subs[i]),
                   on: date,
                   inSheet: true,
                   note: cycleName(subs[i]),
@@ -113,6 +114,59 @@ class SubSheet extends StatelessWidget {
     }
   }
 
+  /// Takes the charge on [day] out of everything, or puts it back.
+  Future<void> _skip(String id, DateTime day, bool skip) async {
+    Buzz.pick();
+    // Read again: a logo may have landed meanwhile.
+    for (final now in store.items.where((e) => e.id == id)) {
+      await store.save(skip ? now.skip(day) : now.unskip(day));
+    }
+  }
+
+  /// Just the price, without the whole form.
+  Future<void> _quickPrice(BuildContext context, String id) async {
+    Subscription? current() => store.items.where((e) => e.id == id).firstOrNull;
+    final s = current();
+    if (s == null) return;
+    final typed = await showPuffDialog<num>(
+      context,
+      (context) => NumberDialog(
+        title: s.people > 1 ? 'Full price' : 'Price',
+        value: s.amount,
+        code: s.currency,
+        prefix: '${currencies[s.currency]!.$1} ',
+        decimal: !whole.contains(s.currency),
+        percent: false,
+      ),
+    );
+    // Closed, emptied, or saved as it was.
+    if (typed == null || typed <= 0 || typed > maxAmount || typed == s.amount) return;
+    var now = current();
+    if (now == null) return;
+    var changed = false;
+    if (now.chargedBefore(store.today)) {
+      if (!context.mounted) return;
+      final answer = await showPuffDialog<bool>(
+        context,
+        (context) => PuffDialog(
+          title: 'Did the price change?',
+          content: Text('${money(s.amount, s.currency, true)} to ${money(typed, s.currency, true)}. If it changed, past charges stay as they were.'),
+          actions: [
+            ('Cancel', () => Navigator.pop(context), Kind.plain),
+            ('Fix a mistake', () => Navigator.pop(context, false), Kind.plain),
+            ('It changed', () => Navigator.pop(context, true), Kind.main),
+          ],
+        ),
+      );
+      if (answer == null) return;
+      changed = answer;
+      now = current();
+      if (now == null) return;
+    }
+    Buzz.done();
+    await store.save(now.requoted(typed.toDouble(), store.today, changed: changed));
+  }
+
   /// In its own currency when it only ever had one.
   String _spent(Subscription s, DateTime today) {
     final totals = s.spent(today);
@@ -136,7 +190,7 @@ class SubSheet extends StatelessWidget {
 
   Widget _group(BuildContext context, List<(String, String)> lines) => Container(
     margin: const EdgeInsets.only(top: 12),
-    decoration: BoxDecoration(color: const Color(0x14FFFFFF), borderRadius: BorderRadius.circular(8)),
+    decoration: BoxDecoration(color: const Color(0x14FFFFFF), borderRadius: corner(8)),
     child: Column(
       children: [
         for (var i = 0; i < lines.length; i++)
@@ -172,7 +226,7 @@ class SubSheet extends StatelessWidget {
       final found = store.items.where((s) => s.id == id);
       // Deleted from the edit screen: nothing left to show.
       if (found.isEmpty) {
-        return const Floating(child: Center(child: Text('Deleted', style: bold)));
+        return Floating(child: Center(child: Text('Deleted', style: bold)));
       }
       final s = found.first;
       final today = store.today;
@@ -243,7 +297,7 @@ class SubSheet extends StatelessWidget {
                   Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      ServiceIcon(s.icon, logo: s.logo, name: s.name, size: 52),
+                      Landing(id: s.id, child: ServiceIcon(s.icon, logo: s.logo, name: s.name, size: 52)),
                       const SizedBox(width: 12),
                       Flexible(
                         child: Column(
@@ -256,10 +310,31 @@ class SubSheet extends StatelessWidget {
                       ),
                     ],
                   ),
-                  Text(money(s.share, s.currency), style: bold.copyWith(fontSize: 24, fontFeatures: figures)),
+                  // The price is also the way to change it.
+                  Press(
+                    onTap: () => _quickPrice(context, s.id),
+                    label: 'Change price, ${money(s.share, s.currency)}',
+                    radius: 8,
+                    child: ExcludeSemantics(
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Flexible(child: FittedBox(fit: BoxFit.scaleDown, child: Text(money(s.share, s.currency), style: bold.copyWith(fontSize: 24, fontFeatures: figures)))),
+                          const SizedBox(width: 6),
+                          const Glyph(Glyph.pencil, size: 14, color: soft),
+                        ],
+                      ),
+                    ),
+                  ),
                 ],
               ),
             ),
+            // Under the name, and all of it.
+            if (s.note.trim().isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: SizedBox(width: double.infinity, child: Text(s.note.trim(), style: const TextStyle(color: pale, fontSize: 14, fontWeight: FontWeight.w500))),
+              ),
             // More room when the date pill stands above its button.
             SizedBox(height: next != null && !s.isPaid(next) ? 20 : 12),
             Row(
@@ -267,7 +342,10 @@ class SubSheet extends StatelessWidget {
                 if (next != null) ...[
                   Expanded(
                     child: s.isPaid(next)
-                        ? BigButton('Mark as not paid', height: 48, fontSize: 14, color: raised, textColor: ink, onTap: () => store.markUnpaid(s.id, next))
+                        ? BigButton('Mark as not paid', height: 48, fontSize: 14, color: raised, textColor: ink, onTap: () {
+                            Buzz.pick();
+                            store.markUnpaid(s.id, next);
+                          })
                         // The date rides the button's top edge, so the words never grow.
                         : Stack(
                             clipBehavior: Clip.none,
@@ -275,7 +353,7 @@ class SubSheet extends StatelessWidget {
                             fit: StackFit.passthrough,
                             children: [
                               BigButton('Mark paid', said: 'Mark ${shortDate(next)} as paid', height: 48, fontSize: 14, glyph: Glyph.check, onTap: () {
-                            HapticFeedback.mediumImpact();
+                            Buzz.done();
                             store.markPaid(s.id, next);
                           }),
                               Positioned(
@@ -285,7 +363,7 @@ class SubSheet extends StatelessWidget {
                                   child: ExcludeSemantics(
                                     child: Container(
                                       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                                      decoration: BoxDecoration(color: ink, borderRadius: BorderRadius.circular(6)),
+                                      decoration: BoxDecoration(color: ink, borderRadius: corner(6)),
                                       child: Text(shortDate(next), style: bold.copyWith(fontSize: 11, color: bg)),
                                     ),
                                   ),
@@ -348,23 +426,20 @@ class SubSheet extends StatelessWidget {
                 ('Card expires', '${months[m.month - 1]} ${m.year}${switch (s.cardRunsOut(today)) { null => '', final last when last.isBefore(today) => ', expired', _ => ', soon' }}'),
             ]),
             _group(context, [('List', s.list)]),
-            PaymentHistory(s, today: today),
-            if (s.note.isNotEmpty)
-              Container(
-                width: double.infinity,
-                margin: const EdgeInsets.only(top: 12),
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(color: const Color(0x14FFFFFF), borderRadius: BorderRadius.circular(8)),
-                child: Text(s.note, style: bold.copyWith(fontSize: 14)),
-              ),
+            PaymentHistory(s, today: today, store: store),
             const SizedBox(height: 12),
             ActionRows([
               if (webLink(s.cancelUrl) case final link?) ('Cancel on ${siteName(link)}', () => openOrCopy(context, link), danger),
+              if (next != null && !s.isPaid(next) && s.cycle != Cycle.once) ('Skip the ${shortDate(next)} charge', () => _skip(s.id, next, true), ink),
+              // Offered until a month after the day it was for.
+              if (s.skipped.isNotEmpty && !s.skipped.last.isBefore(DateTime(today.year, today.month, today.day - 31)))
+                ('Undo skip of ${shortDate(s.skipped.last)}', () => _skip(s.id, s.skipped.last, false), ink),
               ('Duplicate', () => openForm(context, store, copy: s), ink),
               if (s.cancelled != null || s.cycle != Cycle.once)
                 (
                   s.cancelled == null ? "I've cancelled it" : "I've subscribed again",
                   () {
+                    s.cancelled == null ? Buzz.gone() : Buzz.pick();
                     // Read again: a logo may have landed meanwhile.
                     for (final now in store.items.where((e) => e.id == id)) {
                       store.save(now.cancelled == null ? now.cancel(store.today) : now.resubscribe(store.today));
@@ -442,7 +517,7 @@ class RemindersSheet extends StatelessWidget {
     listenable: store,
     builder: (context, _) {
       final on = store.remindersOn;
-      final plan = on ? planReminders(store.items, store.now, minute: store.remindAt, rates: store.rates, snoozes: store.snoozes).take(20).toList() : const <Planned>[];
+      final plan = on ? planReminders(store.items, store.now, minute: store.remindAt, rates: store.rates, snoozes: store.snoozes, showPrice: store.priceInReminders, countdown: store.trialCountdown).take(20).toList() : const <Planned>[];
       final time = timeOf(store.remindAt).format(context);
       return Floating(
         top: 96,
@@ -514,7 +589,7 @@ class _InsightsState extends State<Insights> {
   Widget _card(String title, String value, String note) => Expanded(
     child: Container(
       padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(color: const Color(0x14FFFFFF), borderRadius: BorderRadius.circular(8)),
+      decoration: BoxDecoration(color: const Color(0x14FFFFFF), borderRadius: corner(8)),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -560,6 +635,13 @@ class _InsightsState extends State<Insights> {
     }
     final sorted = groups.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
     final total = sorted.fold<num>(0, (sum, e) => sum + e.value);
+    // A list's or category's own colour, where it has one.
+    final chosen = switch (_by) { 'List' => widget.store.tints(Group.list), 'Category' => widget.store.tints(Group.category), _ => const <String, String>{} };
+    // The rest keep clear of the colours picked.
+    final own = [for (final e in sorted) tintColours[chosen[e.key]]];
+    final free = [for (final hue in _hues) if (!own.contains(hue)) hue];
+    var spare = 0;
+    final hues = [for (final colour in own) colour ?? free[spare++ % free.length]];
     final monthly = [for (var m = 1; m <= 12; m++) widget.store.monthTotal(DateTime(_year, m))];
     var peak = 0;
     for (var i = 1; i < 12; i++) {
@@ -575,7 +657,7 @@ class _InsightsState extends State<Insights> {
 
     return Floating(
       top: 56,
-      color: const Color(0xFF1C1F25),
+      color: cell,
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -619,7 +701,7 @@ class _InsightsState extends State<Insights> {
                     duration: Puff.off(context) ? Duration.zero : Puff.reveal,
                     curve: Puff.expo,
                     builder: (_, t, child) => CustomPaint(
-                      painter: _Donut([for (final e in sorted) e.value / total], t),
+                      painter: _Donut([for (final e in sorted) e.value / total], hues, t),
                       child: child,
                     ),
                     child: ExcludeSemantics(
@@ -648,16 +730,19 @@ class _InsightsState extends State<Insights> {
                 rise: 8,
                 child: Semantics(
                   selected: sorted[i].key == picked.key,
-                  button: true,
-                  child: InkWell(
-                  onTap: () => setState(() => _picked = sorted[i].key),
-                  borderRadius: BorderRadius.circular(8),
-                  child: Ink(
+                  child: Press(
+                  onTap: () {
+                    Buzz.pick();
+                    setState(() => _picked = sorted[i].key);
+                  },
+                  label: '${sorted[i].key}, ${share(sorted[i].value)}',
+                  radius: 8,
+                  child: ExcludeSemantics(child: Ink(
                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-                    decoration: BoxDecoration(color: sorted[i].key == picked.key ? const Color(0x14FFFFFF) : null, borderRadius: BorderRadius.circular(8)),
+                    decoration: BoxDecoration(color: sorted[i].key == picked.key ? const Color(0x14FFFFFF) : null, borderRadius: corner(8)),
                     child: Row(
                       children: [
-                        Container(width: 10, height: 10, decoration: BoxDecoration(color: _hues[i % _hues.length], shape: BoxShape.circle)),
+                        Container(width: 10, height: 10, decoration: BoxDecoration(color: hues[i], shape: BoxShape.circle)),
                         const SizedBox(width: 12),
                         Expanded(child: Text(sorted[i].key, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500))),
                         const SizedBox(width: 8),
@@ -673,7 +758,7 @@ class _InsightsState extends State<Insights> {
                       ],
                     ),
                   ),
-                  ),
+                  )),
                 ),
               ),
           ],
@@ -700,9 +785,10 @@ class _InsightsState extends State<Insights> {
 
 /// A ring of round-ended arcs with small gaps, from twelve o'clock.
 class _Donut extends CustomPainter {
-  _Donut(this.parts, this.grown);
+  _Donut(this.parts, this.hues, this.grown);
 
   final List<double> parts;
+  final List<Color> hues;
   final double grown;
 
   @override
@@ -714,7 +800,10 @@ class _Donut extends CustomPainter {
     var from = -math.pi / 2;
     for (var i = 0; i < parts.length; i++) {
       final sweep = parts[i] * full * grown;
-      final gap = parts.length == 1 ? 0.0 : cap + .02;
+      // Too thin for round ends, which would lie over its neighbours. Judged
+      // by the full slice, so the ends don't change while the ring grows.
+      final thin = parts.length > 1 && parts[i] * full <= (cap + .02) * 2;
+      final gap = parts.length == 1 ? 0.0 : thin ? math.min(.01, sweep / 4) : cap + .02;
       canvas.drawArc(
         rect,
         from + gap,
@@ -723,13 +812,13 @@ class _Donut extends CustomPainter {
         Paint()
           ..style = PaintingStyle.stroke
           ..strokeWidth = 14
-          ..strokeCap = StrokeCap.round
-          ..color = _hues[i % _hues.length],
+          ..strokeCap = thin ? StrokeCap.butt : StrokeCap.round
+          ..color = hues[i],
       );
       from += sweep;
     }
   }
 
   @override
-  bool shouldRepaint(_Donut old) => old.grown != grown || old.parts.join() != parts.join();
+  bool shouldRepaint(_Donut old) => old.grown != grown || old.parts.join() != parts.join() || old.hues.join() != hues.join();
 }

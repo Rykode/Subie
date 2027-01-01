@@ -139,20 +139,32 @@ class _RateDialogState extends State<_RateDialog> {
   );
 }
 
-/// Whether it came in all at once, and so may be written with separators.
-bool _pasted(TextEditingValue old, TextEditingValue next) => next.text.length - old.text.length > 1;
+/// Whether it came in all at once, and so may be written with separators. What
+/// it replaced counts too: a paste over a number may leave it no longer.
+bool _pasted(TextEditingValue old, TextEditingValue next) {
+  final replaced = old.selection.isValid ? old.selection.end - old.selection.start : 0;
+  return next.text.length - old.text.length + replaced > 1;
+}
 
 final _thousands = RegExp(r'^\d{1,3}(,\d{3})+(\.\d*)?$');
+
+/// The other way round: points between thousands, as "54.990" or "1.100,50".
+final _pointed = RegExp(r'^[1-9]\d{0,2}(\.\d{3})+(,\d{1,2})?$');
 
 TextEditingValue _set(String text) => TextEditingValue(text: text, selection: TextSelection.collapsed(offset: text.length));
 
 /// Digits with up to two decimals; a comma counts as the point, unless what was
 /// pasted uses it between thousands.
-final decimalInput = TextInputFormatter.withFunction((old, next) {
+final decimalInput = _amountInput(2);
+
+/// With a third place, for currencies counted in thousandths.
+final milsInput = _amountInput(3);
+
+TextInputFormatter _amountInput(int places) => TextInputFormatter.withFunction((old, next) {
   var text = next.text.trim();
   final grouped = _pasted(old, next) && _thousands.hasMatch(text);
   text = text.replaceAll(',', grouped ? '' : '.');
-  if (!RegExp(r'^\d{0,13}(\.\d{0,2})?$').hasMatch(text)) return old;
+  if (!RegExp('^\\d{0,13}(\\.\\d{0,$places})?\$').hasMatch(text)) return old;
   return text.length == next.text.length ? next.copyWith(text: text) : _set(text);
 });
 
@@ -171,9 +183,12 @@ final percentInput = TextInputFormatter.withFunction((old, next) {
   return (double.tryParse(v.text) ?? 0) > maxTax ? old : v;
 });
 
-/// Whole rupees. A pasted "1,499.00" is 1499, not 149900.
+/// Whole amounts. A pasted "1,499.00" is 1499, not 149900, and "54.990" is
+/// 54990.
 final wholeInput = TextInputFormatter.withFunction((old, next) {
-  var text = next.text.replaceAll(RegExp(r'[\s,]'), '');
+  var text = next.text.replaceAll(RegExp(r'\s'), '');
+  if (_pointed.hasMatch(text)) text = text.replaceAll('.', '').replaceFirst(',', '.');
+  text = text.replaceAll(',', '');
   if (text.contains('.')) {
     final v = double.tryParse(text);
     if (v == null) return old;

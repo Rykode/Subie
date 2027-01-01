@@ -29,10 +29,11 @@ const _headings = {
   'counted': ['counted from'],
   'pausedOn': ['paused on'],
   'cancelledOn': ['cancelled on'],
+  'skipped': ['skipped'],
   'category': ['category'],
   'list': ['list'],
   'pay': ['pay with', 'payment method'],
-  'note': ['note', 'notes'],
+  'note': ['description', 'note', 'notes'],
 };
 
 /// The export's own, which follow from the others.
@@ -294,7 +295,7 @@ Imported readCsv(
       skip('unknown currency "${_short(column.isEmpty ? written : column)}"');
     } else if (beside == null) {
       skip('couldn\'t read the price "${_short(written)}"');
-    } else if (charges.isNotEmpty && (percent == null || percent < 0 || percent > maxTax)) {
+    } else if (charges.isNotEmpty && (percent == null || !percent.isFinite || percent < 0 || percent > maxTax)) {
       skip('bank charges "${_short(cell(row, 'tax'))}" isn\'t a percentage');
     } else if (billed == null) {
       skip("don't know how often \"${_short(cell(row, 'billed'))}\" is");
@@ -350,6 +351,10 @@ Imported readCsv(
       final stopped = status.startsWith('cancel');
       if (status == 'paused' || (stopped && date['pausedOn'] != null)) s = s.setPaused(true, date['pausedOn'] ?? today);
       if (status.startsWith('cancel')) s = s.cancel(date['cancelledOn']!);
+      for (final written in cell(row, 'skipped').split(';')) {
+        final d = dayOf(written.trim(), monthFirst: monthFirst);
+        if (d != null && d.year >= 2000 && d.year <= 2100) s = s.skip(d);
+      }
       items.add(s);
     }
   }

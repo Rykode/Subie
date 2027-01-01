@@ -9,8 +9,17 @@ import '../puff/puff.dart';
 import 'parts.dart';
 import 'theme.dart';
 
-/// The same channel as the backup files (MainActivity.kt).
+/// The same channel as the backup files (SubieActivity.kt).
 const _phone = MethodChannel('subie/files');
+
+/// Which of the launcher icons shows; the phone swaps it once Subie is left.
+Future<void> setAppIcon(String name) async {
+  try {
+    await _phone.invokeMethod<void>('icon', {'name': name});
+  } catch (e) {
+    debugPrint('The icon was left as it was: $e');
+  }
+}
 
 enum Unlock {
   ok,

@@ -1,6 +1,7 @@
 /// Hands the planned reminders to the phone.
 library;
 
+import 'dart:isolate';
 import 'dart:ui';
 
 import 'package:flutter/foundation.dart';
@@ -11,6 +12,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timezone/data/latest_all.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
 
+import 'links.dart';
 import 'plan.dart';
 import 'store.dart';
 import 'subscription.dart';
@@ -26,6 +28,17 @@ Future<void> reminderAction(NotificationResponse response) =>
 
 Future<void> _acting = Future.value();
 
+/// Where the open app hears that a button has left something for it.
+const _port = 'subie/actions';
+
+/// Calls [onAction] each time a button has been dealt with.
+void listenForActions(void Function() onAction) {
+  final port = ReceivePort()..listen((_) => onAction());
+  // One left from before the app was last started would swallow the news.
+  IsolateNameServer.removePortNameMapping(_port);
+  IsolateNameServer.registerPortWithName(port.sendPort, _port);
+}
+
 Future<void> _act(NotificationResponse response) async {
   WidgetsFlutterBinding.ensureInitialized();
   DartPluginRegistrant.ensureInitialized();
@@ -40,9 +53,11 @@ Future<void> _act(NotificationResponse response) async {
     store.applyActions();
     final reminders = Reminders(asks: false);
     await reminders.start();
-    await reminders.reschedule(store.items, on: store.remindersOn, minute: store.remindAt, rates: store.rates, snoozes: store.snoozes, private: store.lockOn);
+    await reminders.reschedule(store.items, on: store.remindersOn, minute: store.remindAt, rates: store.rates, snoozes: store.snoozes, private: store.lockOn, showPrice: store.priceInReminders, countdown: store.trialCountdown, silent: store.reminderSound == 'silent');
   } catch (e) {
     debugPrint('Could not act on the reminder: $e');
+  } finally {
+    IsolateNameServer.lookupPortByName(_port)?.send(null);
   }
 }
 
@@ -58,6 +73,12 @@ class Reminders {
   /// The same, for the tap that started the app.
   void Function(String? payload)? onLaunch;
 
+  /// "Cancel page" on a trial's reminder was pressed. Set before [start].
+  void Function(String? payload)? onCancel;
+
+  /// The same, for the press that started the app.
+  void Function(String? payload)? onCancelLaunch;
+
   final _plugin = FlutterLocalNotificationsPlugin();
   var _ready = false;
 
@@ -69,14 +90,17 @@ class Reminders {
       settings: const InitializationSettings(
         android: AndroidInitializationSettings('ic_notify'),
       ),
-      onDidReceiveNotificationResponse: (r) => onTap?.call(r.payload),
+      onDidReceiveNotificationResponse: (r) => (r.actionId == 'cancel' ? onCancel : onTap)?.call(r.payload),
       onDidReceiveBackgroundNotificationResponse: reminderAction,
     );
     _ready = true;
     // The tap that started the app isn't sent to the callback above.
     if (onLaunch != null) {
       final launch = await _plugin.getNotificationAppLaunchDetails();
-      if (launch?.didNotificationLaunchApp ?? false) onLaunch!(launch!.notificationResponse?.payload);
+      if (launch?.didNotificationLaunchApp ?? false) {
+        final r = launch!.notificationResponse;
+        (r?.actionId == 'cancel' ? onCancelLaunch ?? onLaunch : onLaunch)!(r?.payload);
+      }
     }
   }
 
@@ -106,27 +130,41 @@ class Reminders {
   Future<void> _last = Future.value();
 
   /// One at a time, so an older list can't be scheduled over a newer one.
-  Future<void> reschedule(List<Subscription> items, {bool on = true, int minute = 9 * 60, Rates rates = const {}, List<Snooze> snoozes = const [], bool private = false}) =>
-      _last = _last.catchError((_) {}).then((_) => _schedule(items, on, minute, rates, snoozes, private));
+  Future<void> reschedule(List<Subscription> items, {bool on = true, int minute = 9 * 60, Rates rates = const {}, List<Snooze> snoozes = const [], bool private = false, bool showPrice = true, bool countdown = false, bool silent = false}) =>
+      _last = _last.catchError((_) {}).then((_) {
+        _silent = silent;
+        _private = private;
+        return _schedule(items, on, () => planReminders(on ? items : const [], DateTime.now(), minute: minute, rates: rates, snoozes: snoozes, private: private, showPrice: showPrice, countdown: countdown));
+      });
+
+  var _silent = false;
+  var _private = false;
+
+  /// The sound and the buttons of what is set, which the phone's list of
+  /// waiting alarms doesn't tell.
+  String? _shape;
 
   /// Whether Android is keeping them back.
   Future<bool> blocked() async =>
       _ready && await _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()?.areNotificationsEnabled() == false;
 
-  static const _details = NotificationDetails(
+  /// Android fixes a channel's sound when it is made, so each sound has one.
+  NotificationDetails _details({bool trial = false, bool buttons = false, bool link = false}) => NotificationDetails(
     android: AndroidNotificationDetails(
-      'charges',
-      'Upcoming charges',
-      channelDescription: 'Before a subscription charges',
-    ),
-  );
-
-  static const _charge = NotificationDetails(
-    android: AndroidNotificationDetails(
-      'charges',
-      'Upcoming charges',
-      channelDescription: 'Before a subscription charges',
-      actions: [AndroidNotificationAction('paid', 'Paid'), AndroidNotificationAction('later', 'Remind me tomorrow')],
+      '${trial ? 'trials' : 'charges'}${_silent ? '_silent' : ''}',
+      '${trial ? 'Free trials ending' : 'Upcoming charges'}${_silent ? ' (silent)' : ''}',
+      channelDescription: trial ? 'Before a free trial turns into a charge' : 'Before a subscription charges',
+      importance: trial ? Importance.high : Importance.defaultImportance,
+      priority: trial ? Priority.high : Priority.defaultPriority,
+      playSound: !_silent,
+      enableVibration: !_silent,
+      actions: !buttons
+          ? null
+          : [
+              if (link) const AndroidNotificationAction('cancel', 'Cancel page', showsUserInterface: true),
+              const AndroidNotificationAction('paid', 'Paid'),
+              const AndroidNotificationAction('later', 'Remind me tomorrow'),
+            ],
     ),
   );
 
@@ -146,14 +184,19 @@ class Reminders {
     if (!_ready) return 'Test notifications only work on your phone.';
     if (await _ask() == false) return "Notifications are blocked. Allow them in the phone's settings.";
     // Its own id, clear of the planned ones.
-    await _plugin.show(id: 1000, title: 'Subie reminders work', body: 'This is how a charge will look.', notificationDetails: _details);
+    await _plugin.show(id: 1000, title: 'Subie reminders work', body: 'This is how a charge will look.', notificationDetails: _details());
     return null;
   }
 
-  Future<void> _schedule(List<Subscription> items, bool on, int minute, Rates rates, List<Snooze> snoozes, bool private) async {
+  Future<void> _schedule(List<Subscription> items, bool on, List<Planned> Function() planned) async {
     if (!_ready) return;
     await _zone();
-    final plan = planReminders(on ? items : const [], DateTime.now(), minute: minute, rates: rates, snoozes: snoozes, private: private);
+    final plan = planned();
+    // Not with the app locked: the page would name what the reminder doesn't.
+    bool linked(Planned p) => !_private && p.countdown && webLink(p.sub.cancelUrl) != null;
+    final shape = '$_silent ${[for (final p in plan) if (linked(p)) p.sub.id].join(',')}';
+    if (shape != _shape) _allSet = false;
+    _shape = shape;
     // Once a run. The prompt is a screen of its own, and coming back from it
     // plans again: asking each time would never end.
     if (asks && !_asked && plan.isNotEmpty) {
@@ -162,7 +205,7 @@ class Reminders {
     }
     // Only waiting alarms are cancelled, so what is already in the shade stays.
     // A late one is left to arrive: Android may deliver well after its time.
-    final ids = {for (final s in items) if ((s.reminders.isNotEmpty || s.cardEnds != null) && s.cancelled == null) s.id};
+    final ids = {for (final s in items) if ((s.reminders.isNotEmpty || s.cardEnds != null || s.trial) && s.cancelled == null) s.id};
     final wanted = {for (final p in plan) reminderId(p)};
     final waiting = await _plugin.pendingNotificationRequests();
     // What is wanted is replaced in place, never cancelled first, so dying
@@ -182,7 +225,7 @@ class Reminders {
         title: plan[i].title,
         body: plan[i].body,
         scheduledDate: tz.TZDateTime.from(plan[i].at, tz.local),
-        notificationDetails: plan[i].card ? _details : _charge,
+        notificationDetails: plan[i].card ? _details() : _details(trial: plan[i].countdown, buttons: true, link: linked(plan[i])),
         androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
       );
     }

@@ -20,9 +20,11 @@ import 'groups.dart';
 import 'parts.dart';
 import 'qol.dart';
 import 'service_icon.dart';
+import 'own_icon.dart';
 import 'kit.dart';
 import 'lock.dart';
 import 'theme.dart';
+import 'feel.dart';
 import 'toast.dart';
 
 void openForm(BuildContext context, Store store, {DateTime? date, Subscription? copy, bool shared = false}) {
@@ -64,6 +66,12 @@ class _FormScreenState extends State<FormScreen> {
   /// The saved logo was removed on this screen, though not saved yet.
   var _dropped = false;
 
+  /// Its picture was chosen by hand, so no lookup or new name replaces it.
+  late var _own = seed?.icon == ownIcon;
+
+  /// Asked for the automatic icon, so what was there before isn't kept.
+  var _restored = false;
+
   /// The lookup for [_asked] while it is still running.
   Future<String?>? _looking;
 
@@ -73,7 +81,8 @@ class _FormScreenState extends State<FormScreen> {
     _asked = name;
     _wait?.cancel();
     _looking = null;
-    final kept = name != seed?.name ? null : (_dropped ? '' : seed?.logo);
+    if (_own) return _edited();
+    final kept = name != seed?.name || seed?.icon == ownIcon ? null : (_dropped ? '' : seed?.logo);
     _logo.value = kept;
     _edited();
     // Wait for a pause in typing before sending anything.
@@ -89,6 +98,7 @@ class _FormScreenState extends State<FormScreen> {
   String get _state => [
     _name.text, _price.text, _tax.text, _every.text, _note.text, _cancel.text, _currency, _cycle, _people, _first, _trial,
     _remind.toList()..sort(), _category, _pay, _cardMonth, _cardYear, _list, _dropped,
+    _own ? _logo.value : '',
   ].join('|');
   late final _atFirst = _state;
 
@@ -140,11 +150,53 @@ class _FormScreenState extends State<FormScreen> {
     _edited();
   }
 
+  /// Back to what the name itself would pick, and look for its logo again.
+  void _auto() {
+    _own = false;
+    _dropped = false;
+    _restored = true;
+    _logo.value = null;
+    final name = _name.text.trim();
+    if (_wantsLogo(name)) _look(name);
+    _edited();
+  }
+
+  Future<void> _chooseIcon() async {
+    FocusScope.of(context).unfocus();
+    final got = await chooseIcon(context, own: _own || _logo.value == '');
+    if (got == null || !mounted) return;
+    if (got.png case final png?) {
+      _wait?.cancel();
+      _looking = null;
+      _own = true;
+      _dropped = false;
+      _logo.value = png;
+      _edited();
+    } else {
+      _auto();
+    }
+  }
+
+  /// One still running with the same name, or the same service.
+  Subscription? _twin() {
+    final name = _name.text.trim().toLowerCase();
+    // Once saving, the one found would be this one.
+    if (name.isEmpty || _saving) return null;
+    // Only a brand is one service; two gyms are two gyms.
+    const brands = ['netflix', 'spotify', 'youtube'];
+    final brand = iconFor(name);
+    return widget.store.items.where((s) => s.cancelled == null && (s.name.trim().toLowerCase() == name || (brands.contains(brand) && s.icon == brand))).firstOrNull;
+  }
+
   /// Follows the name as it is typed; an untouched name keeps its icon.
-  String get icon => seed != null && _name.text == seed!.name ? seed!.icon : iconFor(_name.text);
+  String get icon => _own
+      ? ownIcon
+      : seed != null && _name.text == seed!.name && seed!.icon != ownIcon
+      ? seed!.icon
+      : iconFor(_name.text);
 
   /// Follows the icon until one is picked by hand.
-  String get _category => _picked ?? seed?.category ?? _usual(services[icon]!.category);
+  String get _category => _picked ?? seed?.category ?? _usual(services[icon == ownIcon ? iconFor(_name.text) : icon]!.category);
 
   /// The icon's own category, unless it has been renamed or deleted.
   String _usual(String c) {
@@ -152,13 +204,18 @@ class _FormScreenState extends State<FormScreen> {
     return all.contains(c) ? c : all.first;
   }
   String? _picked;
-  late final _price = TextEditingController(text: seed == null ? '' : _plain(seed!.amount))..addListener(_edited);
+  late final _price = TextEditingController(text: seed == null ? '' : _plain(seed!.amount, seed!.currency))..addListener(_edited);
   late var _currency = seed?.currency ?? home;
 
   /// What the bank adds, in percent.
   late final _tax = TextEditingController(text: seed != null && seed!.tax > 0 ? _plain(seed!.tax) : '')..addListener(_edited);
   var _taxTyped = false;
-  double get _taxed => (double.tryParse(_tax.text) ?? 0).clamp(0, maxTax).toDouble();
+  double get _taxed {
+    // Untouched, it keeps the places the field doesn't print.
+    final saved = _base;
+    if (saved != null && saved.tax > 0 && _tax.text == _plain(saved.tax)) return saved.tax;
+    return (double.tryParse(_tax.text) ?? 0).clamp(0, maxTax).toDouble();
+  }
 
   /// A new one in another currency starts with what the bank usually takes.
   void _usualTax() {
@@ -167,7 +224,14 @@ class _FormScreenState extends State<FormScreen> {
     _tax.text = _currency != home && usual > 0 ? _plain(usual) : '';
   }
 
-  static String _plain(double v) => v == v.roundToDouble() ? '${v.round()}' : v.toStringAsFixed(2);
+  /// Currencies that count in thousandths.
+
+  static String _plain(double v, [String? code]) {
+    if (v == v.roundToDouble()) return '${v.round()}';
+    if (!mils.contains(code)) return v.toStringAsFixed(2);
+    final text = v.toStringAsFixed(3);
+    return text.endsWith('0') ? text.substring(0, text.length - 1) : text;
+  }
 
   Future<void> _pickCurrency(BuildContext anchor) async {
     final code = await showPuffDialog<String>(anchor, (_) => CurrencyDialog(current: _currency));
@@ -177,7 +241,12 @@ class _FormScreenState extends State<FormScreen> {
       _usualTax();
     });
     final typed = double.tryParse(_price.text);
-    if (whole.contains(code) && typed != null) _price.text = '${typed.round()}';
+    if (whole.contains(code) && typed != null) {
+      _price.text = '${typed.round()}';
+    } else if (typed != null && !mils.contains(code) && RegExp(r'\.\d{3}').hasMatch(_price.text)) {
+      // The field takes no third place in this one.
+      _price.text = _plain(typed, code);
+    }
     if (code != home && !widget.store.rates.containsKey(code)) await widget.store.refreshRates();
   }
 
@@ -303,7 +372,7 @@ class _FormScreenState extends State<FormScreen> {
   /// What is on record for the charge on [day], to say before writing over it.
   String _already(Subscription s, DateTime day) {
     for (final p in s.payments) {
-      if (p.charge == day) return ' It is already marked paid at ${money(p.amount, p.currency)}, which this replaces.';
+      if (p.charge == day) return ' It is already marked paid at ${money(p.amount, p.currency, true)}, which this replaces.';
     }
     return '';
   }
@@ -313,7 +382,7 @@ class _FormScreenState extends State<FormScreen> {
     context,
     (context) => PuffDialog(
       title: 'You already have ${s.name}',
-      content: Text('Mark the ${shortDate(day)} ${day.year} payment as paid, at ${money(got.charged, got.chargedIn)}?${_already(s, day)}'),
+      content: Text('Mark the ${shortDate(day)} ${day.year} payment as paid, at ${money(got.charged, got.chargedIn, true)}?${_already(s, day)} The picture is kept with it, on this phone only.'),
       actions: [
         ('Cancel', () => Navigator.pop(context), Kind.plain),
         ('Add as new', () => Navigator.pop(context, false), Kind.plain),
@@ -331,13 +400,13 @@ class _FormScreenState extends State<FormScreen> {
     final price = newPrice(had, got, day);
     var update = false;
     if (price != null) {
-      final by = money((price - had.amount).abs(), had.currency);
+      final by = money((price - had.amount).abs(), had.currency, true);
       final shown = had;
       final answer = await showPuffDialog<bool>(
         context,
         (context) => PuffDialog(
           title: price > shown.amount ? '${shown.name} went up by $by' : '${shown.name} is $by cheaper',
-          content: Text('It was ${money(shown.amount, shown.currency)} and this receipt shows ${money(price, shown.currency)}. Use the new price from this payment on?'),
+          content: Text('It was ${money(shown.amount, shown.currency, true)} and this receipt shows ${money(price, shown.currency, true)}. Use the new price from this payment on?'),
           actions: [
             ('Keep the old', () => Navigator.pop(context, false), Kind.plain),
             ('Update price', () => Navigator.pop(context, true), Kind.main),
@@ -357,8 +426,17 @@ class _FormScreenState extends State<FormScreen> {
     // This form, even if another has opened over it.
     final route = ModalRoute.of(context)!;
     route.isCurrent ? Navigator.pop(context) : Navigator.of(context).removeRoute(route);
-    showUndo('${before.name}: payment recorded', () => store.save(before));
+    Buzz.done();
+    final picture = store.receiptFor(before.id, day);
+    var undone = false;
+    showUndo('${before.name}: payment recorded', () {
+      undone = true;
+      store.save(before);
+      store.setReceipt(before.id, day, picture);
+    }, name: before.name);
     await store.save(after.pay(day, paid));
+    final file = 'r${DateTime.now().microsecondsSinceEpoch}.jpg';
+    if (await keepReceipt(file) && !undone) await store.setReceipt(before.id, day, file);
     // A currency new to the app needs a rate to be counted.
     if (paid.currency != home && !store.rates.containsKey(paid.currency)) await store.refreshRates();
   }
@@ -380,7 +458,7 @@ class _FormScreenState extends State<FormScreen> {
     if (_note.text == _scanNote) _note.text = '';
     _scanNote = null;
     _currency = got.currency;
-    _price.text = whole.contains(got.currency) ? '${got.amount.round()}' : _plain(got.amount);
+    _price.text = whole.contains(got.currency) ? '${got.amount.round()}' : _plain(got.amount, got.currency);
     // What the receipt shows stands over the usual bank charges.
     if (got.tax != null) {
       _taxTyped = _scanTax = true;
@@ -404,10 +482,64 @@ class _FormScreenState extends State<FormScreen> {
     return 'Filled in. Check the price, $check before saving.${got.estimated ? " Bank charges are estimated from today's rate." : ''}';
   }
 
+  /// The saved copy that the untouched fields show.
+  late var _base = widget.existing;
+
+  /// What was not changed here follows the saved copy, which a receipt or a
+  /// sheet may have changed since this screen was opened.
+  void _catchUp() {
+    final was = _base;
+    final now = widget.store.items.where((s) => s.id == was?.id).firstOrNull;
+    if (was == null || now == null || identical(was, now)) return;
+    _base = now;
+    T take<T>(T shown, T before, T after) => shown == before ? after : shown;
+    void text(TextEditingController c, String before, String after) {
+      if (before != after && c.text == before) c.text = after;
+    }
+
+    String tax(Subscription s) => s.tax > 0 ? _plain(s.tax) : '';
+    String days(Iterable<int> d) => (d.toList()..sort()).join(',');
+    final sameLogo = !_dropped && _logo.value == was.logo && _own == (was.icon == ownIcon);
+    if (sameLogo) _own = now.icon == ownIcon;
+    text(_name, was.name, now.name);
+    if (sameLogo) _logo.value = now.logo;
+    // The price and its currency go together.
+    if (_currency == was.currency && _price.text == _plain(was.amount, was.currency)) {
+      _currency = now.currency;
+      _price.text = _plain(now.amount, now.currency);
+    }
+    text(_tax, tax(was), tax(now));
+    text(_every, '${was.everyDays}', '${now.everyDays}');
+    text(_note, was.note, now.note);
+    text(_cancel, was.cancelUrl, now.cancelUrl);
+    _cycle = take(_cycle, was.cycle, now.cycle);
+    _people = take(_people, was.people, now.people);
+    _first = take(_first, was.first, now.first);
+    _trial = take(_trial, was.trial, now.trial);
+    _pay = take(_pay, was.payWith, now.payWith);
+    _list = take(_list, was.list, now.list);
+    if (was.category != now.category && (_picked ?? was.category) == was.category) _picked = now.category;
+    if (days(_remind) == days(was.reminders)) {
+      _remind
+        ..clear()
+        ..addAll(now.reminders);
+    }
+    if (_cardMonth == (was.cardEnds?.month ?? 0) && (_cardMonth == 0 || _cardYear == was.cardEnds!.year)) {
+      _cardMonth = now.cardEnds?.month ?? 0;
+      _cardYear = now.cardEnds?.year ?? _cardYear;
+    }
+    setState(() {});
+  }
+
   Future<void> _save() async {
     if (_saving) return;
+    _catchUp();
     final name = _name.text.trim();
-    final price = double.tryParse(_price.text);
+    final unedited = _base;
+    // Likewise: an untouched price is the saved one, not what the field prints.
+    final price = unedited != null && _currency == unedited.currency && _price.text == _plain(unedited.amount, unedited.currency)
+        ? unedited.amount
+        : double.tryParse(_price.text);
     final every = int.tryParse(_every.text) ?? 0;
     final problem = name.isEmpty
         ? 'Give it a name.'
@@ -445,7 +577,7 @@ class _FormScreenState extends State<FormScreen> {
       String heads(int n) => n == 1 ? 'just you' : '$n people';
       String date(DateTime d) => '${shortDate(d)} ${d.year}';
       final changes = [
-        if (priced) ('price', '${money(was.amount, was.currency)} to ${money(price!, _currency)}.'),
+        if (priced) ('price', '${money(was.amount, was.currency, true)} to ${money(price!, _currency, true)}.'),
         if (billing) ('billing', 'Billed ${often(was.cycle, was.everyDays)}, now ${often(_cycle, every)}.'),
         if (moved) ('billing date', 'Counted from ${date(was.first)}, now ${date(_start)}.'),
         if (split) ('split', 'Shared by ${heads(was.people)}, now ${heads(_people)}.'),
@@ -470,8 +602,13 @@ class _FormScreenState extends State<FormScreen> {
     for (final s in widget.store.items) {
       if (s.id == old?.id) was = s;
     }
+    // A price recorded while it was up: start again from that.
+    if (was != null && (was.amount != _base!.amount || was.currency != _base!.currency)) {
+      _saving = false;
+      return _save();
+    }
     // Saved before the logo arrived: add it afterwards.
-    final late = (_wait?.isActive ?? false) ? _look(name) : _looking;
+    final late = _own ? null : (_wait?.isActive ?? false) ? _look(name) : _looking;
     _wait?.cancel();
     final store = widget.store;
     final id = old?.id ?? DateTime.now().microsecondsSinceEpoch.toString();
@@ -483,7 +620,8 @@ class _FormScreenState extends State<FormScreen> {
     final current = store.items.where((s) => s.id == id && s.name == name);
     final saved = Subscription(
         id: id,
-        logo: _logo.value ?? (current.isEmpty ? null : current.first.logo),
+        // A picture just given up for the automatic one isn't taken back.
+        logo: _logo.value ?? (_restored || current.isEmpty || current.first.icon == ownIcon ? null : current.first.logo),
         name: name,
         icon: icon,
         amount: price!,
@@ -510,6 +648,7 @@ class _FormScreenState extends State<FormScreen> {
             ? was.pauses
             : [for (final p in was.pauses) if (p.to == null || !p.from.isBefore(was.first)) p],
         tax: _taxed,
+        skipped: was?.skipped ?? const [],
         paidTo: was?.paidTo,
         payments: was?.payments ?? const [],
         // Just added, so there is nothing to ask about yet.
@@ -517,15 +656,15 @@ class _FormScreenState extends State<FormScreen> {
         cancelled: was?.cancelled,
     );
     // Paid ahead of a real change keeps what was paid; otherwise it follows.
-    var after = billing || moved ? saved.rescheduled(today, billing: billing, corrected: !kept) : saved;
+    var after = billing || moved ? saved.rescheduled(today, billing: billing, corrected: !kept, was: was?.first) : saved;
     // Only a price that was typed wrong: a date put right changes no amount.
     if ((priced || split || taxed) && !kept) after = after.repriced(was);
-    if (copied) showUndo('$name added', () => store.remove(id));
+    if (copied) showUndo('$name added', () => store.remove(id), name: name);
     await widget.store.save(after);
     final logo = await late;
     if (logo == null) return;
     for (final s in store.items) {
-      if (s.id == id && s.name == name && s.logo != '') return store.save(s.withLogo(logo));
+      if (s.id == id && s.name == name && s.logo != '' && s.icon != ownIcon) return store.save(s.withLogo(logo));
     }
   }
 
@@ -561,9 +700,13 @@ class _FormScreenState extends State<FormScreen> {
     final here = ModalRoute.of(context);
     Navigator.popUntil(context, (route) => route.isFirst || (route != here && route.settings.name == 'form'));
     final mark = store.renameMark;
-    showUndo('${gone.name} deleted', () => store.putBack(gone, at, since: mark));
+    Buzz.gone();
+    showUndo('${gone.name} deleted', () => store.putBack(gone, at, since: mark), name: gone.name);
     await store.remove(gone.id);
   }
+
+  /// The logo flies here from the drawer, when this is an edit.
+  Widget _lands(Widget child) => old == null ? child : Landing(id: old!.id, child: child);
 
   Future<void> _pickDate() async {
     FocusScope.of(context).unfocus();
@@ -616,7 +759,7 @@ class _FormScreenState extends State<FormScreen> {
       textCapitalization: TextCapitalization.sentences,
       style: bold.copyWith(fontSize: size),
       inputFormatters: decimal
-          ? [decimalInput]
+          ? [c == _price && mils.contains(_currency) ? milsInput : decimalInput]
           : number
           ? [wholeInput]
           : [LengthLimitingTextInputFormatter(40)],
@@ -639,7 +782,7 @@ class _FormScreenState extends State<FormScreen> {
       curve: Puff.glideCurve,
       margin: const EdgeInsets.only(top: 8),
       padding: const EdgeInsets.fromLTRB(14, 8, 8, 6),
-      decoration: BoxDecoration(color: card, borderRadius: BorderRadius.circular(10), border: Border.all(color: focus.hasFocus ? accent : card, width: 2)),
+      decoration: BoxDecoration(color: card, borderRadius: corner(10), border: Border.all(color: focus.hasFocus ? accent : card, width: 2)),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -652,27 +795,31 @@ class _FormScreenState extends State<FormScreen> {
 
   /// Read out as one, name and control, unless there are two controls.
   Widget _line(String label, Widget control, {bool last = false, bool merge = true}) {
+    // Large text on a narrow screen puts the value under its label.
+    final stacked = MediaQuery.sizeOf(context).width / (MediaQuery.textScalerOf(context).scale(14) / 14) < 240;
+    final name = Text(label, style: const TextStyle(color: pale, fontSize: 14, fontWeight: FontWeight.w500));
+    // Shrinks rather than overflows at large text sizes.
+    final value = Align(
+      alignment: Alignment.centerRight,
+      child: FittedBox(fit: BoxFit.scaleDown, child: control),
+    );
     final line = Container(
     constraints: const BoxConstraints(minHeight: 52),
     margin: const EdgeInsets.symmetric(horizontal: 16),
-    decoration: last ? null : const BoxDecoration(border: Border(bottom: BorderSide(color: raised))),
-    child: Row(
-      children: [
-        // Not flexible, so the value gets all the rest and stays on the right.
-        ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 170),
-          child: Text(label, style: const TextStyle(color: pale, fontSize: 14, fontWeight: FontWeight.w500)),
-        ),
-        const SizedBox(width: 8),
-        // Shrinks rather than overflows at large text sizes.
-        Expanded(
-          child: Align(
-            alignment: Alignment.centerRight,
-            child: FittedBox(fit: BoxFit.scaleDown, child: control),
+    decoration: last ? null : BoxDecoration(border: Border(bottom: BorderSide(color: raised))),
+    child: stacked
+        ? Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [name, value]),
+          )
+        : Row(
+            children: [
+              // Not flexible, so the value gets all the rest and stays on the right.
+              ConstrainedBox(constraints: const BoxConstraints(maxWidth: 170), child: name),
+              const SizedBox(width: 8),
+              Expanded(child: value),
+            ],
           ),
-        ),
-      ],
-    ),
     );
     return merge ? MergeSemantics(child: line) : line;
   }
@@ -684,7 +831,10 @@ class _FormScreenState extends State<FormScreen> {
       child: Semantics(
         selected: _cycle == c.key,
         child: Press(
-          onTap: () => setState(() => _cycle = c.key),
+          onTap: () {
+            Buzz.pick();
+            setState(() => _cycle = c.key);
+          },
           label: c.value,
           radius: 6,
           child: AnimatedContainer(
@@ -693,7 +843,7 @@ class _FormScreenState extends State<FormScreen> {
             height: big ? 52 : 44,
             padding: const EdgeInsets.symmetric(horizontal: 4),
             alignment: Alignment.center,
-            decoration: BoxDecoration(color: _cycle == c.key ? raised : Colors.transparent, borderRadius: BorderRadius.circular(6)),
+            decoration: BoxDecoration(color: _cycle == c.key ? raised : Colors.transparent, borderRadius: corner(6)),
             child: ExcludeSemantics(
               child: FittedBox(fit: BoxFit.scaleDown, child: Text(c.value, style: bold.copyWith(fontSize: 13, color: _cycle == c.key ? ink : soft))),
             ),
@@ -709,7 +859,7 @@ class _FormScreenState extends State<FormScreen> {
     );
     return Container(
       padding: const EdgeInsets.all(4),
-      decoration: BoxDecoration(color: cell, borderRadius: BorderRadius.circular(10)),
+      decoration: BoxDecoration(color: cell, borderRadius: corner(10)),
       child: big ? Column(children: [row(all.sublist(0, 2)), const SizedBox(height: 4), row(all.sublist(2))]) : row(all),
     );
   }
@@ -749,7 +899,7 @@ class _FormScreenState extends State<FormScreen> {
 
   Widget _group(List<Widget> lines) => Container(
     margin: const EdgeInsets.only(bottom: 12),
-    decoration: BoxDecoration(color: card, borderRadius: BorderRadius.circular(10)),
+    decoration: BoxDecoration(color: card, borderRadius: corner(10)),
     child: Material(type: MaterialType.transparency, child: Column(children: lines)),
   );
 
@@ -805,7 +955,11 @@ class _FormScreenState extends State<FormScreen> {
                                 left: 22,
                                 top: 16,
                                 child: Reveal(
-                                  child: AnimatedSwitcher(
+                                  child: Press(
+                                    onTap: _chooseIcon,
+                                    label: 'Change icon',
+                                    radius: 12,
+                                    child: _lands(AnimatedSwitcher(
                                     duration: Puff.off(context) ? Duration.zero : Puff.glide,
                                     switchInCurve: Puff.glideCurve,
                                     transitionBuilder: (child, a) => ScaleTransition(
@@ -813,6 +967,20 @@ class _FormScreenState extends State<FormScreen> {
                                       child: FadeTransition(opacity: a, child: child),
                                     ),
                                     child: ServiceIcon(icon, key: ValueKey(logo ?? (icon == 'other' ? letterOf(_name.text) : icon)), logo: logo, name: _name.text, size: 68),
+                                  ))),
+                                ),
+                              ),
+                              // Says the icon can be changed; taps go through to it.
+                              Positioned(
+                                right: 14,
+                                bottom: 0,
+                                child: IgnorePointer(
+                                  child: Container(
+                                    width: 24,
+                                    height: 24,
+                                    alignment: Alignment.center,
+                                    decoration: BoxDecoration(color: raised, shape: BoxShape.circle, border: Border.all(color: bg, width: 2)),
+                                    child: const Glyph(Glyph.pencil, size: 11),
                                   ),
                                 ),
                               ),
@@ -825,8 +993,8 @@ class _FormScreenState extends State<FormScreen> {
                                     scale: .6,
                                     // A node of its own, the size of the button.
                                     child: Semantics(container: true, child: Press(
-                                      onTap: _dropLogo,
-                                      label: 'Remove logo',
+                                      onTap: _own ? _auto : _dropLogo,
+                                      label: _own ? 'Back to automatic icon' : 'Remove logo',
                                       radius: 12,
                                       child: SizedBox(
                                         width: 44,
@@ -867,6 +1035,20 @@ class _FormScreenState extends State<FormScreen> {
                         const SizedBox(height: 8),
                       ],
                       _boxed('Name', _nameFocus, Semantics(label: 'Name', child: _bare(_name, 'Name', 18, hint: 'Netflix', focus: _nameFocus, next: _priceFocus.requestFocus, align: TextAlign.start))),
+                      if (old == null && widget.copy == null)
+                        AnimatedSize(
+                          duration: Puff.off(context) ? Duration.zero : Puff.glide,
+                          curve: Puff.glideCurve,
+                          child: _twin() == null
+                              ? const SizedBox(width: double.infinity)
+                              : Padding(
+                                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                                  child: Reveal(
+                                    rise: 8,
+                                    child: Semantics(liveRegion: true, child: Text('You already have ${_twin()!.name}. You can still add this one.', textAlign: TextAlign.center, style: dim.copyWith(fontSize: 13, color: accent))),
+                                  ),
+                                ),
+                        ),
                       NameSuggestions(
                         name: _name,
                         focus: _nameFocus,
@@ -889,7 +1071,7 @@ class _FormScreenState extends State<FormScreen> {
                                 radius: 6,
                                 child: ExcludeSemantics(
                                   child: Ink(
-                                    decoration: BoxDecoration(color: raised, borderRadius: BorderRadius.circular(6)),
+                                    decoration: BoxDecoration(color: raised, borderRadius: corner(6)),
                                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
                                     child: Row(
                                       mainAxisSize: MainAxisSize.min,
@@ -976,8 +1158,8 @@ class _FormScreenState extends State<FormScreen> {
                       Reveal(
                         index: 3,
                         child: _group([
+                          _written(_note, 'Description', 500, lines: 4),
                           _written(_cancel, 'Cancel link', 300, keyboard: TextInputType.url),
-                          _written(_note, 'Note', 500, lines: 4),
                         ]),
                       ),
                       if (old != null)

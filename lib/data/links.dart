@@ -29,7 +29,7 @@ String siteName(Uri link) {
   return host.replaceFirst(RegExp(r'^www\.'), '');
 }
 
-/// The same channel as the backup files (MainActivity.kt).
+/// The same channel as the backup files (SubieActivity.kt).
 const _phone = MethodChannel('subie/files');
 
 /// Which icon shortcut opened the app, once: "add", "month",

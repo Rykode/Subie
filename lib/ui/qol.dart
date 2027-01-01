@@ -16,7 +16,7 @@ typedef Fact = ({String value, String label, Color color});
 
 /// What is paid, what is close and the budget, in one card with one bar.
 class SummaryCard extends StatelessWidget {
-  const SummaryCard({super.key, required this.facts, this.fraction, this.weeks, this.color = accent});
+  SummaryCard({super.key, required this.facts, this.fraction, this.weeks, Color? color}) : color = color ?? accent;
 
   /// A colour for each week, in place of one bar filling.
   final List<Color>? weeks;
@@ -49,14 +49,14 @@ class SummaryCard extends StatelessWidget {
                 spacing: 3,
                 children: [
                   for (final c in parts)
-                    Expanded(child: AnimatedContainer(duration: Puff.off(context) ? Duration.zero : Puff.glide, curve: Puff.glideCurve, height: 6, decoration: BoxDecoration(color: c, borderRadius: BorderRadius.circular(3)))),
+                    Expanded(child: _Week(c)),
                 ],
               ),
             ),
             const SizedBox(height: 8),
           ] else if (fraction case final full?) ...[
             ClipRRect(
-              borderRadius: BorderRadius.circular(4),
+              borderRadius: corner(4),
               child: SizedBox(
                 height: 4,
                 child: ColoredBox(
@@ -78,6 +78,50 @@ class SummaryCard extends StatelessWidget {
       ),
     );
   }
+}
+
+/// One week of the month's bar. A new colour fills it from the left.
+class _Week extends StatefulWidget {
+  const _Week(this.color);
+
+  final Color color;
+
+  @override
+  State<_Week> createState() => _WeekState();
+}
+
+class _WeekState extends State<_Week> with SingleTickerProviderStateMixin {
+  late final _time = AnimationController(vsync: this, duration: Puff.quick, value: 1);
+  late var _was = widget.color;
+
+  @override
+  void didUpdateWidget(_Week old) {
+    super.didUpdateWidget(old);
+    if (old.color == widget.color) return;
+    _was = old.color;
+    Puff.off(context) ? _time.value = 1 : _time.forward(from: 0);
+  }
+
+  @override
+  void dispose() {
+    _time.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => ClipRRect(
+    borderRadius: corner(3),
+    child: SizedBox(
+      height: 6,
+      child: ColoredBox(
+        color: _was,
+        child: AnimatedBuilder(
+          animation: _time,
+          builder: (_, _) => FractionallySizedBox(alignment: Alignment.centerLeft, widthFactor: Puff.glideCurve.transform(_time.value), heightFactor: 1, child: ColoredBox(color: widget.color)),
+        ),
+      ),
+    ),
+  );
 }
 
 /// Any month of any year, without swiping there one at a time.
@@ -118,7 +162,7 @@ class _MonthPickerState extends State<MonthPicker> {
               alignment: Alignment.center,
               decoration: BoxDecoration(
                 color: on ? accent : raised,
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: corner(8),
                 border: current && !on ? Border.all(color: ink, width: 2) : null,
               ),
               child: ExcludeSemantics(
@@ -203,7 +247,7 @@ class NameSuggestions extends StatelessWidget {
                     child: Container(
                       constraints: const BoxConstraints(minHeight: 44),
                       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                      decoration: BoxDecoration(color: card, borderRadius: BorderRadius.circular(12)),
+                      decoration: BoxDecoration(color: card, borderRadius: corner(12)),
                       child: ExcludeSemantics(
                         child: Row(
                           mainAxisSize: MainAxisSize.min,

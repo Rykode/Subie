@@ -5,6 +5,8 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+
+import '../puff/puff.dart' show corner;
 import 'package:flutter_svg/flutter_svg.dart';
 
 import '../data/logos.dart';
@@ -95,12 +97,13 @@ class ServiceIcon extends StatelessWidget {
     final fetched = logo;
     if (fetched != null && fetched.isNotEmpty) {
       return ClipRRect(
-        borderRadius: BorderRadius.circular(size * .18),
+        borderRadius: corner(size * .18),
         child: Image.memory(
           _decoded[fetched] ??= base64Decode(fetched),
           width: size,
           height: size,
           fit: BoxFit.cover,
+          filterQuality: FilterQuality.medium,
           excludeFromSemantics: true,
           gaplessPlayback: true,
           errorBuilder: (_, _, _) => ServiceIcon(icon, name: name, size: size),
@@ -116,7 +119,7 @@ class ServiceIcon extends StatelessWidget {
         width: size,
         height: size,
         alignment: Alignment.center,
-        decoration: BoxDecoration(color: letterTile(letter), borderRadius: BorderRadius.circular(size * .18)),
+        decoration: BoxDecoration(color: letterTile(letter), borderRadius: corner(size * .18)),
         child: Text(letter, textScaler: TextScaler.noScaling, style: TextStyle(fontFamily: 'Rubik', fontWeight: FontWeight.w600, fontSize: size * .5, height: 1.1, color: Colors.white)),
       ));
     }
@@ -131,7 +134,7 @@ class ServiceIcon extends StatelessWidget {
       height: size,
       decoration: BoxDecoration(
         color: s.tile,
-        borderRadius: BorderRadius.circular(size * .18),
+        borderRadius: corner(size * .18),
         border: Border.all(color: const Color(0x24FFFFFF)),
       ),
       child: art,

@@ -43,7 +43,7 @@ class ShareActivity : Activity() {
             }
             runOnUiThread {
                 startActivity(
-                    Intent(this, MainActivity::class.java)
+                    Intent(this, SubieActivity::class.java)
                         .setAction("rykode.subie.SHARE")
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
                 )

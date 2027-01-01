@@ -22,6 +22,8 @@ class Glyph extends StatelessWidget {
   static const close = '<path d="M6.5 6.5 L17.5 17.5 M17.5 6.5 L6.5 17.5" fill="none" stroke-width="3.8"/>';
   static const heart = '<path d="M12 20 C7 16.5 3.5 13 3.5 9 a4.5 4.5 0 0 1 8.5 -2 a4.5 4.5 0 0 1 8.5 2 c0 4 -3.5 7.5 -8.5 11 Z" stroke-width="2"/>';
 
+  static const pencil = '<path d="M4.5 19.5 L5.5 15 L15.5 5 L19 8.5 L9 18.5 Z" stroke-width="2.4"/>';
+
   /// A picture in a scanner's frame.
   static const scan = '<path d="M4 8 V6.5 a2.5 2.5 0 0 1 2.5 -2.5 H8 M16 4 H17.5 a2.5 2.5 0 0 1 2.5 2.5 V8 M20 16 V17.5 a2.5 2.5 0 0 1 -2.5 2.5 H16 M8 20 H6.5 a2.5 2.5 0 0 1 -2.5 -2.5 V16" fill="none" stroke-width="3"/><path d="M8.5 10 H15.5 M8.5 14 H12.5" fill="none" stroke-width="3"/>';
 

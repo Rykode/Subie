@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -114,6 +115,8 @@ void main() {
     await tester.pumpWidget(SubieApp(store: store));
     await tester.pumpAndSettle();
     await tester.tap(find.bySemanticsLabel('Settings'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('3 days before'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('3 days before'));
     await tester.pumpAndSettle();
@@ -311,6 +314,26 @@ void main() {
     await store.save(sub('b', DateTime(2027, 1, 18), amount: 10));
     expect(store.dueSoon(), 10);
     expect(store.leftToPay(DateTime(2027, 1)), 10);
+  });
+
+  test('sharper logos bring nothing back and stop once they are sharp', () async {
+    // A PNG header is enough to say how wide it is.
+    String png(int width) => base64Encode([0x89, 0x50, 0x4E, 0x47, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, width >> 8, width & 255, 0, 0, width >> 8, width & 255, 0]);
+    expect(logoWidth(png(256)), 256);
+    SharedPreferences.setMockInitialValues({});
+    final store = Store(await SharedPreferences.getInstance(), clock: () => DateTime(2027, 1, 12));
+    await store.save(sub('a', DateTime(2027, 1, 12)).withLogo(png(100)));
+    final real = findLogo;
+    addTearDown(() => findLogo = real);
+    var asked = 0;
+    findLogo = (name) async {
+      asked++;
+      return png(256);
+    };
+    await store.sharpenLogos();
+    await store.sharpenLogos();
+    expect(asked, 1);
+    expect(logoWidth(store.items.single.logo), 256);
   });
 
   testWidgets('a double tap on Paid pays one month', (tester) async {
@@ -1150,7 +1173,7 @@ void main() {
     }
   });
 
-  testWidgets('a note and a cancel link are kept and shown', (tester) async {
+  testWidgets('a description and a cancel link are kept and shown', (tester) async {
     tester.view.physicalSize = const Size(360, 1600);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -1168,7 +1191,7 @@ void main() {
     await tester.enterText(find.byType(TextField).at(0), 'Gym');
     await tester.enterText(find.byType(TextField).at(1), '900');
     await tester.enterText(find.widgetWithText(TextField, 'Cancel link'), 'not a link');
-    await tester.enterText(find.widgetWithText(TextField, 'Note'), 'Shared with Ali');
+    await tester.enterText(find.widgetWithText(TextField, 'Description'), 'Shared with Ali');
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
     expect(find.text("The cancel link isn't a web address."), findsOneWidget);
@@ -1178,7 +1201,7 @@ void main() {
     expect(readBackup(writeBackup(store.backup())).items.single.note, 'Shared with Ali');
     await tester.tap(find.text('Gym').last);
     await tester.pumpAndSettle();
-    expect(find.text('Shared with Ali'), findsOneWidget);
+    expect(find.text('Shared with Ali'), findsWidgets);
     await tester.tap(find.text('Cancel on gym.pk'));
     await tester.pumpAndSettle();
     expect(opened, 'https://www.gym.pk/cancel');
@@ -1227,13 +1250,19 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.bySemanticsLabel('Settings'));
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Back up'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Back up'));
     await tester.pumpAndSettle();
     expect(find.text('Saved 1 subscription.'), findsOneWidget);
     await store.remove('a');
+    await tester.ensureVisible(find.text('Restore'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Restore'));
     await tester.pumpAndSettle();
     expect(store.items.single.id, 'a');
+    await tester.ensureVisible(find.text('Restore'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Restore'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Add'));
@@ -1242,11 +1271,15 @@ void main() {
 
     // Replace can be taken back.
     await store.save(sub('b', DateTime(2027, 1, 3)));
+    await tester.ensureVisible(find.text('Restore'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Restore'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Replace'));
     await tester.pumpAndSettle();
     expect(store.items.map((s) => s.id), ['a']);
+    await tester.ensureVisible(find.text('Undo restore'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Undo restore'));
     await tester.pumpAndSettle();
     expect(store.items.map((s) => s.id), ['a', 'b']);

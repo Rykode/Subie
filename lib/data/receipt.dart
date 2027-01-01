@@ -60,7 +60,11 @@ final _money = RegExp(
 
 /// Sums that are not what was paid.
 final _other = RegExp(r'\b(balance|limit|available|remaining|avl|bal|saved|cashback|discount|rewards?|points|fees?|tax|taxes|sst|vat|gst|charges?|this month)\b|\bsavings\b(?! account)');
-final _isRate = RegExp(r'\brate\b|=|(?<![\d.,])1 ?[a-z]{3}\b');
+/// "1 USD", but not the day in "1 Jan".
+final _isRate = RegExp('\\brate\\b|=|(?<![\\d.,])1 ?(?:${currencies.keys.join('|').toLowerCase()})\\b');
+
+/// "(incl. GST)" after a total says what is in it, not that it is the tax.
+final _included = RegExp(r'(?<=\b(total|amount|paid|price|charged)\b.*)(\([^)]*\binc(l[a-z]*)?\b[^)]*\)|\b(incl?\b\.?|including\b|inclusive\b)(?![^)]*\bof\W*$)[^)]*)');
 
 typedef _Money = ({int row, String label, double value, String currency});
 
@@ -140,12 +144,30 @@ String _tidy(String written) {
   return name.length > 40 ? name.substring(0, 40).trim() : name;
 }
 
-final _generic = RegExp(r'transaction|payment|receipt|details|successful|completed|transfer|purchase|amount|paid|online|debit|credit|invoice|order|date|billed|total', caseSensitive: false);
+/// What a heading is made of. A name has at least one word that is none of these.
+final _generic = {
+  ...'transaction transactions payment payments receipt details detail summary successful successfully success '
+          'completed complete confirmed confirmation transfer transferred funds money purchase purchased amount '
+          'paid online debit debited credit credited card bank invoice order date time billed billing total '
+          'subtotal sub status method type reference ref id no number alert your from account made '
+          'received approved processed processing pending sent placed due history bill e '
+          'your you was is has been the a an of for to from on at by with thank thanks'
+      .split(' '),
+};
+final _letters = RegExp(r'[^\p{L}]+', unicode: true);
 
 /// The clock and signal at the top of a phone's screen.
 final _statusBar = RegExp(r'\d{1,2}:\d{2}|\d{1,3}%|\b(LTE|[45]G)\b');
 
-bool _words(String text) => RegExp(r'\p{L}{2}', unicode: true).hasMatch(text) && !_generic.hasMatch(text) && !_statusBar.hasMatch(text) && !_written.hasMatch(text);
+/// A line about the payment itself, whatever else is on it.
+final _heading = RegExp(r'^\s*(?:(?:order|invoice|receipt)\b.*(?:\d|#)|your (?:receipt|invoice|order|payment)\b)', caseSensitive: false);
+
+bool _words(String text) =>
+    RegExp(r'\p{L}{2}', unicode: true).hasMatch(text) &&
+    !_heading.hasMatch(text) &&
+    !text.toLowerCase().split(_letters).every((w) => w.isEmpty || _generic.contains(w)) &&
+    !_statusBar.hasMatch(text) &&
+    !_written.hasMatch(text);
 
 String _name(List<({String text, double height})> rows, int headline) {
   for (final (i, row) in rows.indexed) {
@@ -168,10 +190,10 @@ String _name(List<({String text, double height})> rows, int headline) {
 /// did not go through.
 Receipt? readReceipt(List<Seen> lines, {required Rates rates, required DateTime today}) {
   final rows = _rows(lines);
-  final gone = RegExp(r'declined|unsuccessful|refunded|reversed|reversal|\bfailed\b|refund (received|of)|\brefund\b|credited to your|has been credited|you received|money received', caseSensitive: false);
+  final gone = RegExp(r'declined|unsuccessful|refunded|reversed|reversal|\bfailed\b|refund (received|of)|(?<!\b(request|requesting|get|claim) (a )?)\brefund\b(?! polic(y|ies)\b)|credited to your|has been credited|you received|money received', caseSensitive: false);
   if (rows.any((r) => gone.hasMatch(r.text))) throw const FormatException('That looks like a refund or a payment that did not go through.');
   final all = _amounts(rows);
-  final found = all.where((m) => !_other.hasMatch(m.label)).toList();
+  final found = all.where((m) => !_other.hasMatch(m.label.replaceAll(_included, ''))).toList();
   final paidOnly = found.where((m) => !_isRate.hasMatch(m.label + rows[m.row].text.toLowerCase())).toList();
   if (paidOnly.isEmpty) return null;
   double size(_Money m) => rows[m.row].height;
@@ -287,7 +309,7 @@ DateTime? chargeFor(Subscription s, DateTime paid) {
 double? newPrice(Subscription s, Receipt got, DateTime day) {
   if (got.currency != s.currency || (got.currency == home && s.tax > 0)) return null;
   if (s.earlier.isNotEmpty && day.isBefore(s.earlier.last.until)) return null;
-  return (got.amount - s.amount).abs() > (whole.contains(s.currency) ? .5 : .004) ? got.amount : null;
+  return (got.amount - s.amount).abs() > (whole.contains(s.currency) ? .5 : mils.contains(s.currency) ? .0004 : .004) ? got.amount : null;
 }
 
 /// What this person's part of the payment came to.

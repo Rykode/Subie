@@ -2,8 +2,15 @@ package rykode.subie
 
 import android.app.Activity
 import android.app.KeyguardManager
+import android.app.NotificationManager
 import android.content.ClipData
+import android.content.ComponentName
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
 import androidx.core.content.FileProvider
+import androidx.core.view.WindowCompat
 import android.content.Intent
 import android.hardware.biometrics.BiometricManager
 import android.hardware.biometrics.BiometricPrompt
@@ -23,18 +30,30 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
+import java.nio.charset.CodingErrorAction
 import java.util.concurrent.Executors
 
 // Saves and opens backup files through the system's file picker, and opens
 // web links in the browser. Also checks the fingerprint for the app lock.
-class MainActivity : FlutterActivity() {
+class SubieActivity : FlutterActivity() {
     private var waiting: MethodChannel.Result? = null
     private var unlocking: MethodChannel.Result? = null
     private var shortcut: String? = null
+    private var icon: String? = null
     private var guard: OnBackInvokedCallback? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Drawn edge to edge from the start, so nothing shifts as the splash goes.
+        if (Build.VERSION.SDK_INT >= 31) WindowCompat.setDecorFitsSystemWindows(window, false)
         super.onCreate(savedInstanceState)
+        // The icon fades into the first screen instead of blinking out.
+        if (Build.VERSION.SDK_INT >= 31) {
+            splashScreen.setOnExitAnimationListener { splash ->
+                splash.animate().alpha(0f).setDuration(200).withEndAction { splash.remove() }
+            }
+        }
         // Not again when Android rebuilds the screen or brings it back.
         if (savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) note(intent)
     }
@@ -53,6 +72,27 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    // Swapped only once the app is left: some phones close it otherwise.
+    override fun onStop() {
+        super.onStop()
+        val name = icon ?: return
+        val icons = listOf("Cobalt", "Champagne", "Teal", "Violet", "Coral")
+        val chosen = name.replaceFirstChar { it.uppercase() }
+        if (chosen !in icons) return
+        // The new one first, so there is never a moment with none.
+        for (each in listOf(chosen) + (icons - chosen)) {
+            val alias = ComponentName(this, if (each == "Cobalt") "$packageName.MainActivity" else "$packageName.Icon$each")
+            val now = packageManager.getComponentEnabledSetting(alias)
+            val on = now == PackageManager.COMPONENT_ENABLED_STATE_ENABLED ||
+                (now == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT && each == "Cobalt")
+            if (on == (each == chosen)) continue
+            // Reminders already showing open the icon being switched off.
+            if (each != chosen) getSystemService(NotificationManager::class.java).cancelAll()
+            val state = if (each == chosen) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+            packageManager.setComponentEnabledSetting(alias, state, PackageManager.DONT_KILL_APP)
+        }
+    }
+
     // While locked, back only leaves the app: this outranks Flutter's own, so
     // no screen behind the lock can move.
     private fun guardBack(on: Boolean) {
@@ -67,6 +107,10 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "subie/files").setMethodCallHandler { call, result ->
             if (call.method == "unlock") return@setMethodCallHandler unlock(result)
+            if (call.method == "icon") {
+                icon = call.argument<String>("name")
+                return@setMethodCallHandler result.success(null)
+            }
             if (call.method == "fresh") {
                 // Kept where Android's own backup never looks.
                 val here = File(noBackupFilesDir, "here")
@@ -120,6 +164,16 @@ class MainActivity : FlutterActivity() {
                 if (!copy.exists()) return@setMethodCallHandler result.error("scan", "Couldn't read that picture.", null)
                 return@setMethodCallHandler readPicture(Uri.fromFile(copy), result) { copy.delete() }
             }
+            if (call.method == "keepReceipt") return@setMethodCallHandler keepReceipt(call.argument("name")!!, result)
+            if (call.method == "receipt") {
+                val file = receipt(call.argument("name")!!)
+                return@setMethodCallHandler result.success(if (file?.exists() == true) file.readBytes() else null)
+            }
+            if (call.method == "sweepReceipts") {
+                val keep = call.argument<List<String>>("keep")!!.toSet()
+                File(noBackupFilesDir, "receipts").listFiles()?.filter { it.name !in keep }?.forEach { it.delete() }
+                return@setMethodCallHandler result.success(null)
+            }
             if (call.method == "shareImage") return@setMethodCallHandler shareImage(call.argument<ByteArray>("bytes")!!, result)
             if (waiting != null) return@setMethodCallHandler result.error("busy", "A file is already being picked.", null)
             if (call.method == "folder") {
@@ -138,7 +192,7 @@ class MainActivity : FlutterActivity() {
                     .putExtra(Intent.EXTRA_TITLE, call.argument<String>("name"))
                 // Any type: file apps don't always label JSON as JSON.
                 "open" -> Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*")
-                "scan" -> Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*")
+                "scan", "photo" -> Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*")
                 else -> return@setMethodCallHandler result.notImplemented()
             }.addCategory(Intent.CATEGORY_OPENABLE)
             // On disk, not in memory: Android may close the app while the
@@ -146,7 +200,7 @@ class MainActivity : FlutterActivity() {
             if (call.method == "save") pending().writeText(call.argument<String>("text") ?: "")
             waiting = result
             try {
-                startActivityForResult(intent, when (call.method) { "save" -> SAVE; "scan" -> SCAN; else -> OPEN })
+                startActivityForResult(intent, when (call.method) { "save" -> SAVE; "scan" -> SCAN; "photo" -> PHOTO; else -> OPEN })
             } catch (e: Exception) {
                 waiting = null
                 result.error("picker", "No file app found.", null)
@@ -308,6 +362,12 @@ class MainActivity : FlutterActivity() {
         Thread {
             try {
                 val picture = InputImage.fromFilePath(this, uri)
+                // A copy aside, in case the payment it shows is recorded.
+                try {
+                    contentResolver.openInputStream(uri)!!.use { from -> lastPicture().outputStream().use { from.copyTo(it) } }
+                } catch (e: Exception) {
+                    lastPicture().delete()
+                }
                 after()
                 val reader = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
                 reader.process(picture)
@@ -323,6 +383,52 @@ class MainActivity : FlutterActivity() {
                 runOnUiThread { failed() }
             }
         }.start()
+    }
+
+    private fun lastPicture() = File(cacheDir, "receipt-last")
+
+    // Kept where Android's own backup never looks. Only plain names are taken.
+    private fun receipt(name: String): File? =
+        if (Regex("[A-Za-z0-9]+\\.jpg").matches(name)) File(noBackupFilesDir, "receipts/$name") else null
+
+    // Saves the picture read last as [name], small enough to keep many.
+    private fun keepReceipt(name: String, result: MethodChannel.Result) {
+        val file = receipt(name)
+        val from = lastPicture()
+        if (file == null || !from.exists()) return result.success(false)
+        writer.execute {
+            val kept = try {
+                val picture = shrunk(from)
+                file.parentFile?.mkdirs()
+                file.outputStream().use { picture.compress(Bitmap.CompressFormat.JPEG, 85, it) }
+                from.delete()
+            } catch (e: Throwable) {
+                file.delete()
+                false
+            }
+            runOnUiThread { result.success(kept) }
+        }
+    }
+
+    // Its narrow side stays wide enough to read, however long a scrolling
+    // screenshot is; only an enormous one is cut down further.
+    private fun shrunk(from: File): Bitmap {
+        fun step(width: Int, height: Int): Int {
+            var sample = 1
+            while (minOf(width, height) / (sample * 2) >= 1000) sample *= 2
+            while (maxOf(width, height) / sample > 12000) sample *= 2
+            return sample
+        }
+        // This one turns a photo the way it was taken.
+        if (Build.VERSION.SDK_INT >= 28) {
+            return ImageDecoder.decodeBitmap(ImageDecoder.createSource(from)) { decoder, info, _ ->
+                decoder.setTargetSampleSize(step(info.size.width, info.size.height))
+                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            }
+        }
+        val size = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(from.path, size)
+        return BitmapFactory.decodeFile(from.path, BitmapFactory.Options().apply { inSampleSize = step(size.outWidth, size.outHeight) })!!
     }
 
     // Hands a picture made here to whichever app is chosen.
@@ -343,6 +449,18 @@ class MainActivity : FlutterActivity() {
             result.error("share", "Couldn't share that picture.", null)
         }
     }
+
+    // Spreadsheets on Windows often save a CSV as Windows-1252, not UTF-8.
+    private fun text(bytes: ByteArray): String =
+        try {
+            Charsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(bytes))
+                .toString()
+        } catch (e: CharacterCodingException) {
+            String(bytes, charset("windows-1252"))
+        }
 
     private fun read(file: Uri): ByteArray =
         contentResolver.openInputStream(file)!!.use { it.readBytes() }
@@ -373,6 +491,7 @@ class MainActivity : FlutterActivity() {
         if (requestCode == FOLDER) return folderChosen(resultCode, data)
         if (requestCode == UNLOCK) return unlocked(resultCode == Activity.RESULT_OK)
         if (requestCode == SCAN) return pictureChosen(resultCode, data)
+        if (requestCode == PHOTO) return photoChosen(resultCode, data)
         if (requestCode != SAVE && requestCode != OPEN) return super.onActivityResult(requestCode, resultCode, data)
         // Null if the app was closed and started again meanwhile.
         val result = waiting
@@ -403,7 +522,7 @@ class MainActivity : FlutterActivity() {
                             all.write(part, 0, n)
                             require(all.size() <= LIMIT) { "That file is too large." }
                         }
-                        all.toString("UTF-8")
+                        text(all.toByteArray())
                     }
                 }
                 runOnUiThread { result?.success(value) }
@@ -413,7 +532,25 @@ class MainActivity : FlutterActivity() {
         }.start()
     }
 
+    // The picture as it is, for an icon: the app makes it small.
+    private fun photoChosen(resultCode: Int, data: Intent?) {
+        val result = waiting ?: return
+        waiting = null
+        val uri = data?.data
+        if (resultCode != Activity.RESULT_OK || uri == null) return result.success(null)
+        Thread {
+            try {
+                val bytes = contentResolver.openInputStream(uri)!!.use { it.readBytes() }
+                require(bytes.size <= LIMIT)
+                runOnUiThread { result.success(bytes) }
+            } catch (e: Throwable) {
+                runOnUiThread { result.error("photo", "Couldn't read that picture.", null) }
+            }
+        }.start()
+    }
+
     private companion object {
+        const val PHOTO = 79
         const val SAVE = 71
         const val OPEN = 72
         const val UNLOCK = 73

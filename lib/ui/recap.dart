@@ -104,11 +104,18 @@ class RecapCard extends StatelessWidget {
     }
     Widget line(String label, String value) => Padding(
       padding: const EdgeInsets.only(top: 8),
-      child: Row(
-        children: [
-          Expanded(child: Text(label, style: dim.copyWith(fontSize: 13))),
-          Text(value, style: bold.copyWith(fontSize: 14, color: ink, fontFeatures: figures)),
-        ],
+      // A value too long to sit beside its label goes under it.
+      child: SizedBox(
+        width: double.infinity,
+        child: Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 8,
+          children: [
+            Text(label, style: dim.copyWith(fontSize: 13)),
+            Text(value, style: bold.copyWith(fontSize: 14, color: ink, fontFeatures: figures)),
+          ],
+        ),
       ),
     );
     return MediaQuery(
@@ -116,7 +123,7 @@ class RecapCard extends StatelessWidget {
       child: Container(
         width: 320,
         padding: const EdgeInsets.all(24),
-        decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(14), border: Border.all(color: raised)),
+        decoration: BoxDecoration(color: bg, borderRadius: corner(14), border: Border.all(color: raised)),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,

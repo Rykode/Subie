@@ -30,7 +30,7 @@ class CancelledRow extends StatelessWidget {
       radius: 10,
       child: Ink(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-        decoration: BoxDecoration(color: card, borderRadius: BorderRadius.circular(10)),
+        decoration: BoxDecoration(color: card, borderRadius: corner(10)),
         child: ExcludeSemantics(
           // The saving goes under the name when there is no room beside it.
           child: SizedBox(
@@ -109,11 +109,11 @@ class CancelledSheet extends StatelessWidget {
       padding: const EdgeInsets.only(bottom: 8),
       child: Press(
         onTap: () => showPuffSheet<void>(context, (_) => SubSheet(store: store, id: s.id)),
-        label: '${s.name}, $note',
+        label: '${s.name}, ${s.about.isEmpty ? '' : '${s.about}, '}$note',
         radius: 8,
         child: Ink(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-          decoration: BoxDecoration(color: const Color(0x12FFFFFF), borderRadius: BorderRadius.circular(8)),
+          decoration: BoxDecoration(color: const Color(0x12FFFFFF), borderRadius: corner(8)),
           child: ExcludeSemantics(
             child: Row(
               children: [
@@ -124,6 +124,7 @@ class CancelledSheet extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(s.name, style: bold.copyWith(fontSize: 16), overflow: TextOverflow.ellipsis),
+                      if (s.about.isNotEmpty) Text(s.about, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: pale, fontSize: 13, fontWeight: FontWeight.w500)),
                       Text(note, style: dim.copyWith(fontSize: 13)),
                     ],
                   ),

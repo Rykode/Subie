@@ -8,7 +8,9 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'backup.dart';
+import 'links.dart';
 import 'plan.dart';
+import 'logos.dart';
 import 'subscription.dart';
 
 /// The two ways of sorting subscriptions that are yours to name.
@@ -22,6 +24,10 @@ enum Group {
   String of(Subscription s) => this == Group.list ? s.list : s.category;
 }
 
+/// What the icon of one whose picture was chosen by hand is called. It draws
+/// as any unknown one would, should the picture be gone.
+const ownIcon = 'own';
+
 const maxGroupName = 24;
 const maxBudget = maxAmount;
 
@@ -31,6 +37,7 @@ class Store extends ChangeNotifier {
     // Before anything is counted or worded.
     final chosen = _prefs.getString('currency');
     home = currencies.containsKey(chosen) ? chosen! : 'PKR';
+    _format();
     addListener(() => unawaited(autoBackup()));
     final saved = _prefs.getString(_key);
     if (saved == null) return;
@@ -56,6 +63,17 @@ class Store extends ChangeNotifier {
   final DateTime Function() _clock;
   final _items = <Subscription>[];
 
+  Future<void>? _reloading;
+
+  /// A reload puts back what was saved when it began, so anything saved while
+  /// one runs has to wait for it.
+  Future<void> _reload() => _reloading ??= _prefs.reload().whenComplete(() => _reloading = null);
+
+  Future<T> _put<T>(Future<T> Function() write) {
+    final busy = _reloading;
+    return busy == null ? write() : busy.then((_) => _put(write), onError: (_) => _put(write));
+  }
+
   /// Runs after every change, for reminders.
   Future<void> Function(List<Subscription>)? onChanged;
 
@@ -73,10 +91,17 @@ class Store extends ChangeNotifier {
 
   /// The tap that started the app. Android can hand the same one over again
   /// when it brings the app back, so each counts once.
-  Future<void> openFromLaunch(String? payload) async {
-    if (payload == null || payload == _prefs.getString('launchedFrom')) return;
-    await _prefs.setString('launchedFrom', payload);
+  Future<bool> openFromLaunch(String? payload) async {
+    if (payload == null || payload == _prefs.getString('launchedFrom')) return false;
+    await _put(() => _prefs.setString('launchedFrom', payload));
     openFrom(payload);
+    return true;
+  }
+
+  /// The cancel page of the subscription a reminder is about, if it has one.
+  Uri? cancelPage(String? payload) {
+    final i = indexOf(payload?.split('|').first ?? '');
+    return i < 0 ? null : webLink(_items[i].cancelUrl);
   }
 
   /// An icon shortcut, until the home screen acts on it.
@@ -93,31 +118,273 @@ class Store extends ChangeNotifier {
 
   /// The first run: nothing saved and the intro not seen.
   bool get needsIntro => !(_prefs.getBool('introSeen') ?? false) && _items.isEmpty;
-  Future<void> finishIntro() => _prefs.setBool('introSeen', true);
+  Future<void> finishIntro() => _put(() => _prefs.setBool('introSeen', true));
 
   List<int> get defaultReminders => _prefs.getStringList('defaultReminders')?.map(int.parse).toList() ?? const [1];
   Future<void> setDefaultReminders(List<int> v) async {
-    await _prefs.setStringList('defaultReminders', [for (final d in v) '$d']);
+    await _put(() => _prefs.setStringList('defaultReminders', [for (final d in v) '$d']));
     notifyListeners();
   }
 
   String get defaultPay => _prefs.getString('defaultPay') ?? payments.first;
   Future<void> setDefaultPay(String v) async {
-    await _prefs.setString('defaultPay', v);
+    await _put(() => _prefs.setString('defaultPay', v));
     notifyListeners();
+  }
+
+  /// Logos saved before they were asked for at full size are fetched again.
+  /// The picture's own size says which, so a restored backup is caught too.
+  /// At most once a day, so a name no longer found isn't asked for endlessly.
+  Future<void> sharpenLogos() async {
+    final day = today.toIso8601String();
+    if (!findLogos || _prefs.getString('sharpTried') == day) return;
+    // One chosen by hand is never fetched over.
+    bool small(Subscription s) => s.icon != ownIcon && (logoWidth(s.logo) ?? 999) <= 100;
+    final names = {for (final s in items) if (small(s)) s.name};
+    if (names.isEmpty) return;
+    await _put(() => _prefs.setString('sharpTried', day));
+    for (final name in names) {
+      // Turned off since the last one.
+      if (!findLogos) return;
+      String? logo;
+      try {
+        logo = await findLogo(name);
+      } catch (e) {
+        debugPrint('No sharper logo: $e');
+      }
+      if (logo == null) continue;
+      // One at a time, each read as it is now: it may have been deleted, paid
+      // or edited while the one before was being saved.
+      for (final id in [for (final s in items) if (s.name == name) s.id]) {
+        for (final now in items.where((e) => e.id == id && e.name == name && small(e)).toList()) {
+          await save(now.withLogo(logo));
+        }
+      }
+    }
+  }
+
+  // How it looks, chosen in Settings.
+  static const looks = {
+    'accent': {'cobalt': 'Cobalt', 'champagne': 'Champagne', 'teal': 'Teal', 'violet': 'Violet', 'coral': 'Coral'},
+    'background': {'grey': 'Grey', 'black': 'Black', 'slate': 'Slate'},
+    'calendar': {'stickers': 'Tilted', 'straight': 'Straight', 'dots': 'Dots'},
+    'weekStart': {'monday': 'Monday', 'sunday': 'Sunday'},
+    'motion': {'full': 'Full', 'subtle': 'Subtle', 'none': 'Off'},
+    'corners': {'soft': 'Soft', 'sharp': 'Sharp', 'round': 'Round'},
+    'density': {'comfortable': 'Comfortable', 'compact': 'Compact'},
+    'haptics': {'on': 'On', 'off': 'Off'},
+    'icon': {'cobalt': 'Cobalt', 'champagne': 'Champagne', 'teal': 'Teal', 'violet': 'Violet', 'coral': 'Coral'},
+    'dates': {'dayFirst': '8 Jan', 'monthFirst': 'Jan 8'},
+    'amounts': {'decimals': 'With decimals', 'whole': 'No decimals'},
+    // Changed by tapping the total on the home screen.
+    'totalView': {'month': 'This month', 'year': 'The year', 'day': 'Per day'},
+  };
+
+  /// The globals that say how dates and amounts are written.
+  void _format() {
+    monthFirst = look('dates') == 'monthFirst';
+    wholeMoney = look('amounts') == 'whole';
+  }
+
+  /// What a swipe on a row can offer, and how many at once.
+  static const swipeNames = {'paid': 'Paid', 'pause': 'Pause', 'delete': 'Delete', 'edit': 'Edit', 'duplicate': 'Duplicate'};
+  static const maxSwipe = 3;
+
+  /// Nothing chosen yet: a row offers Paid or else Pause, and Delete.
+  bool get swipeChosen => _goodSwipe(_prefs.getStringList('swipe')) != null;
+  List<String> get swipe => _goodSwipe(_prefs.getStringList('swipe')) ?? const ['paid', 'pause', 'delete'];
+
+  static List<String>? _goodSwipe(List<dynamic>? v) {
+    final out = [for (final k in swipeNames.keys) if (v?.contains(k) ?? false) k];
+    return out.isEmpty || out.length > maxSwipe ? null : out;
+  }
+
+  /// False when that would leave none, or too many.
+  Future<bool> setSwipe(String action, bool on) async {
+    final next = {...swipe};
+    on ? next.add(action) : next.remove(action);
+    final good = _goodSwipe(next.toList());
+    if (good == null) return false;
+    await _put(() => _prefs.setStringList('swipe', good));
+    notifyListeners();
+    return true;
+  }
+
+  /// The figures under the home total.
+  static const figureNames = {'paid': 'Paid this month', 'week': 'Next 7 days', 'budget': 'Budget'};
+  Set<String> get figuresHidden => {...?_prefs.getStringList('figuresHidden')};
+  Future<void> showFigure(String figure, bool shown) async {
+    final hidden = figuresHidden;
+    shown ? hidden.remove(figure) : hidden.add(figure);
+    await _put(() => _prefs.setStringList('figuresHidden', hidden.toList()));
+    notifyListeners();
+  }
+
+  /// The colours a list or category can be given.
+  static const tintNames = {'red': 'Red', 'amber': 'Amber', 'lime': 'Lime', 'green': 'Green', 'sky': 'Sky', 'purple': 'Purple', 'pink': 'Pink'};
+
+  /// Each named one's colour; lists and categories are kept apart.
+  Map<String, String> tints(Group g) {
+    try {
+      return _goodTints(jsonDecode(_prefs.getString('${g.name}Tints') ?? '{}'));
+    } catch (_) {
+      return {};
+    }
+  }
+
+  static Map<String, String> _goodTints(Object? v) => {
+    if (v is Map)
+      for (final e in v.entries)
+        if (e.key case final String name when tintNames.containsKey(e.value)) name: e.value as String,
+  };
+
+  /// The colours a row of [s] is marked with: its list's, then its category's.
+  List<String> marks(Subscription s) => [for (final g in Group.values) if (tints(g)[g.of(s)] case final colour?) colour];
+
+  Future<void> _keepTints(Group g, Map<String, String> v) => _put(() => _prefs.setString('${g.name}Tints', jsonEncode(v)));
+
+  /// Null takes the colour away.
+  Future<void> setTint(Group g, String name, String? colour) async {
+    final next = tints(g)..remove(name);
+    if (tintNames.containsKey(colour)) next[name] = colour!;
+    await _keepTints(g, next);
+    notifyListeners();
+  }
+
+  /// The parts of the home screen, in the order Subie came with.
+  static const homeParts = {'total': 'Total', 'next': 'Next charge', 'calendar': 'Calendar', 'list': 'All subscriptions'};
+
+  List<String> get homeOrder {
+    final saved = <String>{...?_prefs.getStringList('homeOrder')}.where(homeParts.containsKey).toList();
+    return [...saved, ...homeParts.keys.where((part) => !saved.contains(part))];
+  }
+
+  Set<String> get homeHidden => {...?_prefs.getStringList('homeHidden')};
+
+  Future<void> moveUp(String part) async {
+    final order = homeOrder;
+    final at = order.indexOf(part);
+    if (at < 1) return;
+    order
+      ..removeAt(at)
+      ..insert(at - 1, part);
+    await _put(() => _prefs.setStringList('homeOrder', order));
+    notifyListeners();
+  }
+
+  Future<void> showPart(String part, bool shown) async {
+    final hidden = homeHidden;
+    shown ? hidden.remove(part) : hidden.add(part);
+    await _put(() => _prefs.setStringList('homeHidden', hidden.toList()));
+    notifyListeners();
+  }
+
+  /// The choice for [key], or its first, which is how Subie came.
+  String look(String key) {
+    final v = _prefs.getString(key);
+    return looks[key]!.containsKey(v) ? v! : looks[key]!.keys.first;
+  }
+
+  Future<void> setLook(String key, String v) async {
+    await _put(() => _prefs.setString(key, v));
+    _format();
+    notifyListeners();
+    // Reminders waiting are worded the old way.
+    if (key == 'dates' || key == 'amounts') await _remind();
+  }
+
+  /// A louder reminder, three days and one day before a free trial ends.
+  bool get trialCountdown => _prefs.getBool('trialCountdown') ?? true;
+
+  /// Whether reminders say what will be charged.
+  bool get priceInReminders => _prefs.getBool('priceInReminders') ?? true;
+
+  static const sounds = {'default': 'Phone default', 'silent': 'Silent'};
+  String get reminderSound => sounds.containsKey(_prefs.getString('reminderSound')) ? _prefs.getString('reminderSound')! : 'default';
+
+  Future<void> setReminderWords({bool? countdown, bool? price, String? sound}) async {
+    if (countdown != null) await _put(() => _prefs.setBool('trialCountdown', countdown));
+    if (price != null) await _put(() => _prefs.setBool('priceInReminders', price));
+    if (sound != null && sounds.containsKey(sound)) await _put(() => _prefs.setString('reminderSound', sound));
+    notifyListeners();
+    await _remind();
+  }
+
+  // Receipt pictures: which file goes with which payment. Kept on this phone
+  // only, never in a backup.
+  Map<String, String> get _receipts {
+    try {
+      return (jsonDecode(_prefs.getString('receipts') ?? '{}') as Map).cast<String, String>();
+    } catch (_) {
+      return {};
+    }
+  }
+
+  static String _receiptKey(String id, DateTime charge) => '$id|${charge.toIso8601String().substring(0, 10)}';
+
+  String? receiptFor(String id, DateTime charge) => _receipts[_receiptKey(id, charge)];
+
+  Future<void> setReceipt(String id, DateTime charge, String? file) async {
+    final all = _receipts;
+    final key = _receiptKey(id, charge);
+    file == null ? all.remove(key) : all[key] = file;
+    await _put(() => _prefs.setString('receipts', jsonEncode(all)));
+    notifyListeners();
+  }
+
+  /// A payment moved by a date put right takes its picture along.
+  void _carryReceipts(Subscription was, Subscription now) {
+    // Only a new schedule moves payments, and it keeps their order: the nth
+    // stays the nth, whatever its date and amount are now.
+    if (was.first == now.first && was.cycle == now.cycle && was.everyDays == now.everyDays) return;
+    final all = _receipts;
+    final files = [for (final p in was.payments) all.remove(_receiptKey(was.id, p.charge))];
+    if (files.every((f) => f == null)) return;
+    // With as many payments as before, the nth is still the nth. Otherwise each
+    // goes to the payment nearest its old day that has none.
+    final free = [for (final p in now.payments) p.charge];
+    for (var i = 0; i < files.length; i++) {
+      final file = files[i];
+      if (file == null) continue;
+      final old = was.payments[i].charge;
+      var to = old;
+      if (was.payments.length == now.payments.length) {
+        to = now.payments[i].charge;
+      } else if (free.isNotEmpty) {
+        int away(DateTime d) => d.difference(old).inHours.abs();
+        to = free.reduce((a, b) => away(b) < away(a) ? b : a);
+      }
+      free.remove(to);
+      // Kept under its old day where there is nowhere else for it.
+      final key = _receiptKey(was.id, to);
+      all[all.containsKey(key) ? _receiptKey(was.id, old) : key] = file;
+    }
+    unawaited(_put(() => _prefs.setString('receipts', jsonEncode(all))));
+  }
+
+  /// Deletes the pictures of subscriptions that are gone. Only run as the app
+  /// starts, when there is nothing left to undo. A picture is never dropped for
+  /// its payment's day alone: dates get put right, and backups brought back.
+  Future<void> sweepReceipts() async {
+    // What couldn't be read may still own some.
+    if (unreadable > 0 || _prefs.containsKey('$_key.unreadable')) return;
+    final all = _receipts
+      ..removeWhere((key, _) => !_items.any((s) => key.startsWith('${s.id}|')));
+    await _put(() => _prefs.setString('receipts', jsonEncode(all)));
+    await sweepReceiptPictures(all.values.toList());
   }
 
   /// Whether names are looked up online for their logo.
   bool get findLogos => _prefs.getBool('findLogos') ?? true;
   Future<void> setFindLogos(bool v) async {
-    await _prefs.setBool('findLogos', v);
+    await _put(() => _prefs.setBool('findLogos', v));
     notifyListeners();
   }
 
   /// Kept on this phone only: a backup must not lock another one.
   bool get lockOn => _prefs.getBool('lockOn') ?? false;
   Future<void> setLock(bool v) async {
-    await _prefs.setBool('lockOn', v);
+    await _put(() => _prefs.setBool('lockOn', v));
     notifyListeners();
     // Reminders say less while it is on.
     await _remind();
@@ -127,11 +394,11 @@ class Store extends ChangeNotifier {
   /// one they were made on. [fresh] is whether this install is new there.
   Future<void> arrived({required bool fresh}) async {
     if (fresh && (_prefs.getBool('installed') ?? false)) {
-      for (final key in const ['lockOn', 'autoFolder', 'autoFolderName', 'autoAt', 'autoFailed', 'launchedFrom']) {
-        await _prefs.remove(key);
+      for (final key in const ['lockOn', 'autoFolder', 'autoFolderName', 'autoAt', 'autoFailed', 'launchedFrom', 'receipts']) {
+        await _put(() => _prefs.remove(key));
       }
     }
-    await _prefs.setBool('installed', true);
+    await _put(() => _prefs.setBool('installed', true));
   }
 
   var _switch = 0;
@@ -139,8 +406,10 @@ class Store extends ChangeNotifier {
   /// Counts everything in [code] from now on. Nothing saved is rewritten: the
   /// budget and the rates are only read differently. Returns what stopped it.
   Future<String?> setHome(String code) async {
-    if (code == home || !currencies.containsKey(code)) return null;
+    if (!currencies.containsKey(code)) return null;
+    // Counted first: going back to the one in use also ends a wait for another.
     final turn = ++_switch;
+    if (code == home) return null;
     if (!rates.containsKey(code)) {
       final problem = await refreshRates();
       // Another one was picked while this one waited.
@@ -149,7 +418,7 @@ class Store extends ChangeNotifier {
       if (!rates.containsKey(code)) return 'There is no rate for $code yet.';
     }
     home = code;
-    await _prefs.setString('currency', code);
+    await _put(() => _prefs.setString('currency', code));
     notifyListeners();
     await _remind();
     return null;
@@ -171,14 +440,14 @@ class Store extends ChangeNotifier {
 
   Future<void> _keepBudget(num v, String code) async {
     final most = v.clamp(0, maxBudget);
-    most == most.roundToDouble() ? await _prefs.setInt('budget', most.round()) : await _prefs.setDouble('budget', most.toDouble());
-    await _prefs.setString('budgetIn', code);
+    most == most.roundToDouble() ? await _put(() => _prefs.setInt('budget', most.round())) : await _put(() => _prefs.setDouble('budget', most.toDouble()));
+    await _put(() => _prefs.setString('budgetIn', code));
   }
 
   /// What the bank usually adds to a foreign price, in percent.
   double get bankTax => _prefs.getDouble('bankTax') ?? 0;
   Future<void> setBankTax(double v) async {
-    await _prefs.setDouble('bankTax', v.clamp(0, maxTax).toDouble());
+    await _put(() => _prefs.setDouble('bankTax', v.clamp(0, maxTax).toDouble()));
     notifyListeners();
   }
 
@@ -186,7 +455,7 @@ class Store extends ChangeNotifier {
   String get sort => _prefs.getString('sort') ?? 'next';
   Future<void> setSort(String v) async {
     if (!sorts.containsKey(v)) return;
-    await _prefs.setString('sort', v);
+    await _put(() => _prefs.setString('sort', v));
     notifyListeners();
   }
 
@@ -214,7 +483,7 @@ class Store extends ChangeNotifier {
   /// Whether to ask now and then if something is still used.
   bool get askUse => _prefs.getBool('askUse') ?? true;
   Future<void> setAskUse(bool v) async {
-    await _prefs.setBool('askUse', v);
+    await _put(() => _prefs.setBool('askUse', v));
     notifyListeners();
   }
 
@@ -260,8 +529,8 @@ class Store extends ChangeNotifier {
   int get remindAt => _prefs.getInt('remindAt') ?? 9 * 60;
 
   Future<void> setReminders({bool? on, int? at}) async {
-    if (on != null) await _prefs.setBool('remindersOn', on);
-    if (at != null) await _prefs.setInt('remindAt', at);
+    if (on != null) await _put(() => _prefs.setBool('remindersOn', on));
+    if (at != null) await _put(() => _prefs.setInt('remindAt', at));
     notifyListeners();
     await _remind();
   }
@@ -291,6 +560,7 @@ class Store extends ChangeNotifier {
 
   Future<void> save(Subscription s) {
     final i = _items.indexWhere((e) => e.id == s.id);
+    if (i >= 0) _carryReceipts(_items[i], s);
     i < 0 ? _items.add(s) : _items[i] = s;
     return _write();
   }
@@ -348,7 +618,8 @@ class Store extends ChangeNotifier {
     try {
       return {
         for (final e in (jsonDecode(_prefs.getString(key) ?? '{}') as Map).entries)
-          if (e.value case final num v when v > 0 && v <= maxRate && _pair(e.key as String) != null) e.key as String: v.toDouble(),
+          // Turned over, it has to be a sensible rate too.
+          if (e.value case final num v when v > 0 && v <= maxRate && 1 / v <= maxRate && _pair(e.key as String) != null) e.key as String: v.toDouble(),
       };
     } catch (_) {
       return {};
@@ -401,7 +672,7 @@ class Store extends ChangeNotifier {
   Future<void> setOwnRate(String code, double? rate) async {
     final next = _read('ownRates')..removeWhere((key, _) => _pair(key) == (code, home) || _pair(key) == (home, code));
     if (rate != null) next[home == 'PKR' ? code : '$code/$home'] = rate;
-    await _prefs.setString('ownRates', jsonEncode(next));
+    await _put(() => _prefs.setString('ownRates', jsonEncode(next)));
     notifyListeners();
     await _remind();
   }
@@ -424,8 +695,8 @@ class Store extends ChangeNotifier {
       try {
         final got = await fetch();
         if (got.isEmpty) return "Couldn't read the rates.";
-        await _prefs.setString('rates', jsonEncode(got));
-        await _prefs.setString('ratesAt', now.toIso8601String());
+        await _put(() => _prefs.setString('rates', jsonEncode(got)));
+        await _put(() => _prefs.setString('ratesAt', now.toIso8601String()));
         notifyListeners();
         await _remind();
         return null;
@@ -458,21 +729,35 @@ class Store extends ChangeNotifier {
   int countIn(Group g, String name) => _items.where((s) => g.of(s) == name).length;
 
   Future<void> addGroup(Group g, String name) async {
-    await _prefs.setStringList(g.key, [...groups(g), name]);
+    await _put(() => _prefs.setStringList(g.key, [...groups(g), name]));
     notifyListeners();
   }
 
-  Future<void> renameGroup(Group g, String from, String to) => _replaceGroup(g, from, to, [for (final n in groups(g)) n == from ? to : n]);
+  Future<void> renameGroup(Group g, String from, String to) {
+    _moveTint(g, from, to);
+    return _replaceGroup(g, from, to, [for (final n in groups(g)) n == from ? to : n]);
+  }
 
   /// What was in it moves to the first of the rest. The last one stays.
   Future<void> removeGroup(Group g, String name) async {
     final rest = [for (final n in groups(g)) if (n != name) n];
-    if (rest.isNotEmpty) await _replaceGroup(g, name, rest.first, rest);
+    if (rest.isEmpty) return;
+    _moveTint(g, name, null);
+    await _replaceGroup(g, name, rest.first, rest);
+  }
+
+  /// A renamed one keeps its colour; a deleted one's goes with it.
+  void _moveTint(Group g, String from, String? to) {
+    final colours = tints(g);
+    final had = colours.remove(from);
+    if (had == null) return;
+    if (to != null) colours[to] = had;
+    unawaited(_keepTints(g, colours));
   }
 
   Future<void> _replaceGroup(Group g, String from, String to, List<String> names) async {
     _renames.add((g, from, to));
-    await _prefs.setStringList(g.key, names);
+    await _put(() => _prefs.setStringList(g.key, names));
     for (var i = 0; i < _items.length; i++) {
       if (g.of(_items[i]) == from) _items[i] = Subscription.fromJson({..._items[i].toJson(), g.name: to});
     }
@@ -500,7 +785,14 @@ class Store extends ChangeNotifier {
       final i = indexOf(parts[1]);
       if (charge == null || i < 0) continue;
       if (parts[0] == 'paid') {
-        _items[i] = _items[i].pay(charge);
+        final s = _items[i];
+        final d = Subscription.day(charge);
+        // The notification may be old: its charge may have moved since, or
+        // have been marked in the app, perhaps with what a receipt showed.
+        if (s.chargesBetween(d, d).isNotEmpty && !s.payments.any((p) => p.charge == d)) {
+          _paidBefore[(s.id, d)] = s.paidTo;
+          _items[i] = s.pay(d);
+        }
       } else if (parts[0] == 'later' && parts.length == 4) {
         final at = DateTime.tryParse(parts[3]);
         if (at == null) continue;
@@ -511,31 +803,40 @@ class Store extends ChangeNotifier {
     return later;
   }
 
-  /// The same, saved. Run when the app opens or comes back.
-  Future<void> takeActions() async {
-    await _prefs.reload();
+  Future<void> _taking = Future.value();
+
+  /// The same, saved. Run when the app opens or comes back, and when a button
+  /// is pressed while it is open.
+  Future<void> takeActions() => _taking = _taking.catchError((_) {}).then((_) => _take());
+
+  Future<void> _take() async {
+    await _reload();
     if ((_prefs.getStringList('actions') ?? const []).isEmpty) return;
     final taken = _prefs.getStringList('actions')!;
     final later = applyActions();
     _queuedSnoozes.clear();
     final old = now.subtract(const Duration(days: 2));
-    await _prefs.setStringList('snoozes', {
+    await _put(() => _prefs.setStringList('snoozes', {
       for (final line in [...?_prefs.getStringList('snoozes'), ...later])
         if (DateTime.tryParse(line.split('|').last)?.isAfter(old) ?? false) line,
-    }.toList());
+    }.toList()));
     // A button pressed while this ran stays for next time.
-    await _prefs.reload();
+    await _reload();
     final left = [...?_prefs.getStringList('actions')];
     for (final line in taken) {
       left.remove(line);
     }
-    left.isEmpty ? await _prefs.remove('actions') : await _prefs.setStringList('actions', left);
+    left.isEmpty ? await _put(() => _prefs.remove('actions')) : await _put(() => _prefs.setStringList('actions', left));
     await _write();
   }
+
+  /// How far each was paid before [markPaid], for taking that mark off again.
+  final _paidBefore = <(String, DateTime), DateTime?>{};
 
   Future<void> markPaid(String id, DateTime charge) async {
     final i = indexOf(id);
     if (i < 0) return;
+    _paidBefore[(id, Subscription.day(charge))] = _items[i].paidTo;
     _items[i] = _items[i].pay(charge);
     await _write();
   }
@@ -543,7 +844,7 @@ class Store extends ChangeNotifier {
   Future<void> markUnpaid(String id, DateTime charge) async {
     final i = indexOf(id);
     if (i < 0) return;
-    _items[i] = _items[i].unpay(charge);
+    _items[i] = _items[i].unpay(charge, _paidBefore.remove((id, Subscription.day(charge))));
     await _write();
   }
 
@@ -554,16 +855,18 @@ class Store extends ChangeNotifier {
   bool get autoFailed => _prefs.getBool('autoFailed') ?? false;
 
   Future<void> setAutoFolder(String? uri, [String name = '']) async {
-    final old = autoFolder;
-    if (uri == null) {
-      await _prefs.remove('autoFolder');
-    } else {
-      await _prefs.setString('autoFolder', uri);
-      await _prefs.setString('autoFolderName', name);
+    while (_reloading != null) {
+      await _reloading;
     }
-    await _prefs.remove('autoAt');
-    await _prefs.remove('autoFailed');
+    final old = autoFolder;
     _tried = null;
+    // Forgotten before the folder changes, and with no wait in between: a
+    // backup that sees the new folder must take it as one not written to yet.
+    await Future.wait([
+      _put(() => _prefs.remove('autoAt')),
+      _put(() => _prefs.remove('autoFailed')),
+      if (uri == null) _put(() => _prefs.remove('autoFolder')) else ...[_put(() => _prefs.setString('autoFolder', uri)), _put(() => _prefs.setString('autoFolderName', name))],
+    ]);
     if (old != null && old != uri) {
       try {
         await forgetFolder(old);
@@ -599,15 +902,18 @@ class Store extends ChangeNotifier {
       final last = autoBackedUp;
       try {
         await writeToFolder(folder, 'subie-auto-$day.json', text, fresh: last == null);
+        while (_reloading != null) {
+          await _reloading;
+        }
         // Switched off or moved while it was writing.
         if (autoFolder != folder) continue;
-        await _prefs.setString('autoAt', today.toIso8601String());
-        await _prefs.setBool('autoFailed', false);
+        await _put(() => _prefs.setString('autoAt', today.toIso8601String()));
+        await _put(() => _prefs.setBool('autoFailed', false));
         changed = changed || failed || last != today;
       } catch (e) {
         debugPrint('Automatic backup failed: $e');
         if (autoFolder != folder) continue;
-        await _prefs.setBool('autoFailed', true);
+        await _put(() => _prefs.setBool('autoFailed', true));
         changed = changed || !failed;
       }
     }
@@ -621,8 +927,17 @@ class Store extends ChangeNotifier {
       'remindersOn': remindersOn,
       'remindAt': remindAt,
       'defaultReminders': defaultReminders,
+      'trialCountdown': trialCountdown,
+      'priceInReminders': priceInReminders,
+      'reminderSound': reminderSound,
       'defaultPay': defaultPay,
       'findLogos': findLogos,
+      for (final key in looks.keys) key: look(key),
+      'homeOrder': homeOrder,
+      'homeHidden': homeHidden.toList(),
+      if (swipeChosen) 'swipe': swipe,
+      'figuresHidden': figuresHidden.toList(),
+      for (final g in Group.values) '${g.name}Tints': tints(g),
       'budget': _prefs.get('budget') as num? ?? 0,
       'budgetIn': _budgetIn,
       'askUse': askUse,
@@ -637,7 +952,8 @@ class Store extends ChangeNotifier {
   /// its subscriptions are added, over any with the same id.
   ///
   /// The list is written before anything else, so a write that fails leaves
-  /// everything as it was.
+  /// everything as it was. It is taken in before that write is waited for, so
+  /// a save made meanwhile is added to it rather than lost.
   Future<void> restore(Backup b, {required bool replace}) async {
     final mine = {for (final g in Group.values) g: _items.isEmpty ? _prefs.getStringList(g.key) : null};
     final next = replace ? <Subscription>[] : [..._items];
@@ -645,12 +961,33 @@ class Store extends ChangeNotifier {
       final i = next.indexWhere((e) => e.id == s.id);
       i < 0 ? next.add(s) : next[i] = s;
     }
-    if (!await _prefs.setString(_key, jsonEncode([for (final s in next) s.toJson()]))) {
-      throw StateError('Storage refused the write');
+    for (final s in next) {
+      final was = indexOf(s.id);
+      if (was >= 0 && _items[was] != s) _carryReceipts(_items[was], s);
     }
+    final before = [..._items];
+    final text = jsonEncode([for (final s in next) s.toJson()]);
     _items
       ..clear()
       ..addAll(next);
+    try {
+      if (!await _put(() => _prefs.setString(_key, text))) {
+        throw StateError('Storage refused the write');
+      }
+    } catch (_) {
+      // Back as it was, keeping whatever was saved during the wait.
+      final since = [for (final s in _items) if (!next.contains(s)) s];
+      _items
+        ..clear()
+        ..addAll(before);
+      for (final s in since) {
+        final i = indexOf(s.id);
+        i < 0 ? _items.add(s) : _items[i] = s;
+      }
+      // Such a save wrote the backup's list out with it.
+      if (since.isNotEmpty) await _put(() => _prefs.setString(_key, jsonEncode([for (final s in _items) s.toJson()])));
+      rethrow;
+    }
     try {
       if (replace) {
         _list = null;
@@ -660,7 +997,7 @@ class Store extends ChangeNotifier {
       for (final g in Group.values) {
         final names = {...?mine[g], ...groups(g)}.toList();
         if (mine[g] != null || names.any((n) => !(_prefs.getStringList(g.key) ?? g.atFirst).contains(n))) {
-          await _prefs.setStringList(g.key, names);
+          await _put(() => _prefs.setStringList(g.key, names));
         }
       }
     } finally {
@@ -674,25 +1011,48 @@ class Store extends ChangeNotifier {
     // A backup from before there was a choice was in rupees.
     final code = switch (v['currency']) { final String c when currencies.containsKey(c) => c, _ => 'PKR' };
     home = code;
-    await _prefs.setString('currency', code);
-    if (v['remindersOn'] case final bool on) await _prefs.setBool('remindersOn', on);
-    if (v['remindAt'] case final int at when at >= 0 && at < 24 * 60) await _prefs.setInt('remindAt', at);
+    await _put(() => _prefs.setString('currency', code));
+    if (v['remindersOn'] case final bool on) await _put(() => _prefs.setBool('remindersOn', on));
+    if (v['remindAt'] case final int at when at >= 0 && at < 24 * 60) await _put(() => _prefs.setInt('remindAt', at));
     if (v['defaultReminders'] case final List days) {
-      await _prefs.setStringList('defaultReminders', [for (final d in days.whereType<int>()) if (d >= 0 && d <= 365) '$d']);
+      await _put(() => _prefs.setStringList('defaultReminders', [for (final d in days.whereType<int>()) if (d >= 0 && d <= 365) '$d']));
     }
-    if (v['defaultPay'] case final String pay when payments.contains(pay)) await _prefs.setString('defaultPay', pay);
-    if (v['findLogos'] case final bool find) await _prefs.setBool('findLogos', find);
+    for (final key in const ['trialCountdown', 'priceInReminders']) {
+      if (v[key] case final bool on) await _put(() => _prefs.setBool(key, on));
+    }
+    if (v['reminderSound'] case final String sound when sounds.containsKey(sound)) await _put(() => _prefs.setString('reminderSound', sound));
+    if (v['defaultPay'] case final String pay when payments.contains(pay)) await _put(() => _prefs.setString('defaultPay', pay));
+    if (v['findLogos'] case final bool find) await _put(() => _prefs.setBool('findLogos', find));
+    for (final key in const ['homeOrder', 'homeHidden']) {
+      if (v[key] case final List<dynamic> parts) await _put(() => _prefs.setStringList(key, [for (final p in parts) if (homeParts.containsKey(p)) p as String]));
+    }
+    for (final e in looks.entries) {
+      if (v[e.key] case final String choice when e.value.containsKey(choice)) await _put(() => _prefs.setString(e.key, choice));
+    }
+    _format();
+    // A backup without a choice was made with the way Subie came.
+    if (_goodSwipe(switch (v['swipe']) { final List<dynamic> actions => actions, _ => null }) case final good?) {
+      await _put(() => _prefs.setStringList('swipe', good));
+    } else {
+      await _put(() => _prefs.remove('swipe'));
+    }
+    if (v['figuresHidden'] case final List<dynamic> figures) {
+      await _put(() => _prefs.setStringList('figuresHidden', [for (final f in figureNames.keys) if (figures.contains(f)) f]));
+    }
+    for (final g in Group.values) {
+      if (v['${g.name}Tints'] case final Map colours) await _keepTints(g, _goodTints(colours));
+    }
     if (v['budget'] case final num most when most >= 0 && most <= maxBudget) {
       await _keepBudget(most, switch (v['budgetIn']) { final String c when currencies.containsKey(c) => c, _ => 'PKR' });
     }
-    if (v['bankTax'] case final num tax when tax >= 0 && tax <= maxTax) await _prefs.setDouble('bankTax', tax.toDouble());
-    if (v['askUse'] case final bool ask) await _prefs.setBool('askUse', ask);
-    if (v['sort'] case final String by when sorts.containsKey(by)) await _prefs.setString('sort', by);
-    if (v['ownRates'] case final Map own) await _prefs.setString('ownRates', jsonEncode(own));
+    if (v['bankTax'] case final num tax when tax >= 0 && tax <= maxTax) await _put(() => _prefs.setDouble('bankTax', tax.toDouble()));
+    if (v['askUse'] case final bool ask) await _put(() => _prefs.setBool('askUse', ask));
+    if (v['sort'] case final String by when sorts.containsKey(by)) await _put(() => _prefs.setString('sort', by));
+    if (v['ownRates'] case final Map own) await _put(() => _prefs.setString('ownRates', jsonEncode(own)));
     for (final g in Group.values) {
       if (v[g.key] case final List names) {
         final good = {for (final n in names.whereType<String>()) if (n.trim().isNotEmpty) n}.toList();
-        if (good.isNotEmpty) await _prefs.setStringList(g.key, good);
+        if (good.isNotEmpty) await _put(() => _prefs.setStringList(g.key, good));
       }
     }
   }
@@ -701,10 +1061,10 @@ class Store extends ChangeNotifier {
     // Never filtered to a list that is gone.
     if (_list != null && !groups(Group.list).contains(_list)) _list = null;
     notifyListeners();
-    await _prefs.setString(
+    await _put(() => _prefs.setString(
       _key,
       jsonEncode([for (final s in _items) s.toJson()]),
-    );
+    ));
     await _remind();
     unawaited(refreshRates(ifStale: true));
   }
@@ -729,6 +1089,9 @@ class Store extends ChangeNotifier {
     // Added up first and rounded once, so shares don't drift.
     return sumHome(_together([for (final s in shown) s.totalsBetween(from, to)]), known);
   }
+
+  /// The same for a whole year, also added up and then rounded.
+  num yearTotal(int year) => sumHome(_together([for (final s in shown) s.totalsBetween(DateTime(year), DateTime(year, 12, 31))]), rates);
 
   /// Still to be charged from today to the end of [month].
   num leftToPay(DateTime month) {

@@ -8,24 +8,34 @@ import '../data/store.dart';
 import '../puff/puff.dart';
 import 'parts.dart';
 import 'kit.dart';
+import 'feel.dart';
 import 'theme.dart';
 
 String _word(Group g) => g == Group.list ? 'list' : 'category';
 
 /// Makes one and returns its name; null if thought better of.
 Future<String?> newGroup(BuildContext context, Store store, Group group) async {
-  final name = await showPuffDialog<String>(context, (_) => _NameDialog(store: store, group: group));
-  if (name == null) return null;
-  await store.addGroup(group, name);
-  return name;
+  final got = await showPuffDialog<_Named>(context, (_) => _NameDialog(store: store, group: group));
+  if (got == null) return null;
+  await store.addGroup(group, got.name);
+  await store.setTint(group, got.name, got.colour);
+  return got.name;
 }
+
+/// What the dialog answers: the name, empty to delete, and its colour.
+typedef _Named = ({String name, String? colour});
 
 /// Renames or deletes one.
 Future<void> _editGroup(BuildContext context, Store store, Group group, String old) async {
-  final name = await showPuffDialog<String>(context, (_) => _NameDialog(store: store, group: group, old: old));
-  if (name == null) return;
+  final got = await showPuffDialog<_Named>(context, (_) => _NameDialog(store: store, group: group, old: old));
+  if (got == null) return;
   // An empty name is the Delete button.
-  name.isEmpty ? await store.removeGroup(group, old) : await store.renameGroup(group, old, name);
+  if (got.name.isEmpty) {
+    Buzz.gone();
+    return store.removeGroup(group, old);
+  }
+  await store.renameGroup(group, old, got.name);
+  await store.setTint(group, got.name, got.colour);
 }
 
 class GroupControls extends StatelessWidget {
@@ -34,11 +44,17 @@ class GroupControls extends StatelessWidget {
   final Store store;
   final Group group;
 
-  Widget _chip(String label, String text, VoidCallback onTap, {Color color = ink}) => Pill(
+  Widget _chip(String label, String text, VoidCallback onTap, {Color color = ink, String? mark}) => Pill(
     label: label,
     color: const Color(0x1FFFFFFF),
     onTap: onTap,
-    child: Text(text, overflow: TextOverflow.ellipsis, style: bold.copyWith(fontSize: 14, color: color)),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (mark != null) Container(width: 8, height: 8, margin: const EdgeInsets.only(right: 8), decoration: BoxDecoration(color: tintColours[mark], shape: BoxShape.circle)),
+        Flexible(child: Text(text, overflow: TextOverflow.ellipsis, style: bold.copyWith(fontSize: 14, color: color))),
+      ],
+    ),
   );
 
   @override
@@ -54,7 +70,7 @@ class GroupControls extends StatelessWidget {
           runSpacing: 8,
           children: [
             for (final name in store.groups(group))
-              _chip('Edit ${_word(group)} $name', name, () => _editGroup(context, store, group, name)),
+              _chip('Edit ${_word(group)} $name', name, () => _editGroup(context, store, group, name), mark: store.tints(group)[name]),
             _chip('New ${_word(group)}', '+ New', () => newGroup(context, store, group), color: accent),
           ],
         ),
@@ -77,6 +93,39 @@ class _NameDialog extends StatefulWidget {
 class _NameDialogState extends State<_NameDialog> {
   late final _name = TextEditingController(text: widget.old ?? '');
   String? _problem;
+  late String? _colour = widget.store.tints(widget.group)[widget.old];
+
+  /// One colour to pick, or none.
+  Widget _swatch(String? key) {
+    final picked = _colour == key;
+    return Semantics(
+      selected: picked,
+      child: Press(
+        onTap: () {
+          Buzz.pick();
+          setState(() => _colour = key);
+        },
+        label: key == null ? 'No colour' : 'Colour ${Store.tintNames[key]}',
+        radius: 22,
+        child: SizedBox.square(
+          dimension: 44,
+          child: Center(
+            child: AnimatedContainer(
+              duration: Puff.off(context) ? Duration.zero : Puff.glide,
+              curve: Puff.glideCurve,
+              width: picked ? 32 : 24,
+              height: picked ? 32 : 24,
+              decoration: BoxDecoration(
+                color: key == null ? raised : tintColours[key],
+                shape: BoxShape.circle,
+                border: Border.all(color: picked ? ink : Colors.transparent, width: 2),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 
   @override
   void dispose() {
@@ -94,7 +143,7 @@ class _NameDialogState extends State<_NameDialog> {
     if (blank || taken || used) {
       return setState(() => _problem = blank ? 'Give it a name.' : taken ? 'You already have that one.' : 'That name is used by the menu.');
     }
-    Navigator.pop(context, name);
+    Navigator.pop<_Named>(context, (name: name, colour: _colour));
   }
 
   /// What deleting would move, and where.
@@ -125,13 +174,15 @@ class _NameDialogState extends State<_NameDialog> {
           decoration: field(hint: 'Name', error: _problem),
           onSubmitted: (_) => _save(),
         ),
+        const SizedBox(height: 8),
+        Wrap(children: [_swatch(null), for (final key in Store.tintNames.keys) _swatch(key)]),
         if (_moves != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(_moves!, style: dim)),
       ],
     ),
     actions: [
       ('Cancel', () => Navigator.pop(context), Kind.plain),
       // The last one of a kind stays.
-      if (widget.old != null && widget.store.groups(widget.group).length > 1) ('Delete', () => Navigator.pop(context, ''), Kind.danger),
+      if (widget.old != null && widget.store.groups(widget.group).length > 1) ('Delete', () => Navigator.pop<_Named>(context, (name: '', colour: null)), Kind.danger),
       ('Save', _save, Kind.main),
     ],
   );

@@ -13,6 +13,7 @@ import 'glyph.dart';
 import 'currency_controls.dart';
 import 'groups.dart';
 import 'lock.dart';
+import 'looks.dart';
 import 'onboarding.dart';
 import 'parts.dart';
 import 'kit.dart';
@@ -23,30 +24,6 @@ class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key, required this.store});
 
   final Store store;
-
-  Widget _group(int index, String title, List<Widget> children) => Reveal(
-    index: index,
-    child: Padding(
-      padding: const EdgeInsets.only(bottom: 16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.only(left: 8, bottom: 8),
-            child: Text(title, style: bold.copyWith(fontSize: 16)),
-          ),
-          Material(
-            color: card,
-            borderRadius: BorderRadius.circular(10),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
-            ),
-          ),
-        ],
-      ),
-    ),
-  );
 
   /// Proved both ways: whoever turns it off has to be able to open it.
   Future<void> _lock(BuildContext context, bool on) async {
@@ -84,8 +61,17 @@ class SettingsScreen extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                  _group(0, 'Reminders', [NotificationControls(store: store)]),
-                  _group(1, 'New subscriptions', [
+                  Reveal(
+                    index: 0,
+                    child: Padding(
+                      padding: const EdgeInsets.only(bottom: 16),
+                      child: ActionRows(radius: 10, [
+                        ('Appearance', () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => LookScreen(store: store))), ink),
+                      ]),
+                    ),
+                  ),
+                  settingsGroup(1, 'Reminders', [NotificationControls(store: store, words: true)]),
+                  settingsGroup(2, 'New subscriptions', [
                     Transform.translate(
                       offset: const Offset(-16, 0),
                       child: ReminderChips(
@@ -118,7 +104,7 @@ class SettingsScreen extends StatelessWidget {
                       ),
                     ),
                   ]),
-                  _group(2, 'Spending', [
+                  settingsGroup(3, 'Spending', [
                     SettingLine(
                       'Monthly budget',
                       Builder(
@@ -154,24 +140,24 @@ class SettingsScreen extends StatelessWidget {
                     ),
                     const Text('Every 3 months, and before a yearly renewal.', style: dim),
                   ]),
-                  _group(2, 'Sorting', [for (final g in Group.values) GroupControls(store: store, group: g)]),
-                  _group(3, 'Currencies', [CurrencyControls(store: store)]),
-                  _group(4, 'App logos', [
+                  settingsGroup(3, 'Sorting', [for (final g in Group.values) GroupControls(store: store, group: g)]),
+                  settingsGroup(4, 'Currencies', [CurrencyControls(store: store)]),
+                  settingsGroup(5, 'App logos', [
                     MergeSemantics(
                       child: SettingLine('Find logos online', Toggle(value: store.findLogos, onChanged: store.setFindLogos)),
                     ),
                     const Text("The name you type is sent to Apple's App Store search.", style: dim),
                   ]),
-                  _group(5, 'Privacy', [
+                  settingsGroup(6, 'Privacy', [
                     MergeSemantics(
                       child: SettingLine('Lock with fingerprint', Toggle(value: store.lockOn, onChanged: (v) => _lock(context, v))),
                     ),
                     const Text("Asks for your fingerprint or the phone's PIN when you open Subie.", style: dim),
                   ]),
-                  _group(6, 'Backup', [BackupControls(store: store)]),
-                  _group(7, 'Support Subie', [const SupportCard()]),
+                  settingsGroup(7, 'Backup', [BackupControls(store: store)]),
+                  settingsGroup(8, 'Support Subie', [const SupportCard()]),
                   Reveal(
-                    index: 8,
+                    index: 9,
                     child: ActionRows(radius: 10, [
                       (
                         'Show the intro again',
@@ -193,3 +179,28 @@ class SettingsScreen extends StatelessWidget {
     ),
   );
 }
+
+/// A titled card of settings, arriving in its turn.
+Widget settingsGroup(int index, String title, List<Widget> children) => Reveal(
+  index: index,
+  child: Padding(
+    padding: const EdgeInsets.only(bottom: 16),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(left: 8, bottom: 8),
+          child: Text(title, style: bold.copyWith(fontSize: 16)),
+        ),
+        Material(
+          color: card,
+          borderRadius: corner(10),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
+          ),
+        ),
+      ],
+    ),
+  ),
+);

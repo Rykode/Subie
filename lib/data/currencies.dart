@@ -162,3 +162,6 @@ const whole = {'PKR', 'BIF', 'CLP', 'DJF', 'GNF', 'HUF', 'IDR', 'IRR', 'ISK', 'J
 
 /// What totals are counted in. Set by the store from what was chosen.
 var home = 'PKR';
+
+/// Currencies counted in thousandths.
+const mils = {'BHD', 'IQD', 'JOD', 'KWD', 'LYD', 'OMR', 'TND'};

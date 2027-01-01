@@ -11,9 +11,13 @@ import 'glyph.dart';
 import 'kit.dart';
 import 'service_icon.dart';
 import 'theme.dart';
+import 'feel.dart';
 
 class SubRow extends StatelessWidget {
-  const SubRow(this.sub, {super.key, required this.rates, required this.note, required this.onTap, this.inSheet = false, this.on, this.onLongPress, this.picked, this.soon = false});
+  const SubRow(this.sub, {super.key, required this.rates, required this.note, required this.onTap, this.inSheet = false, this.on, this.onLongPress, this.picked, this.soon = false, this.marks = const []});
+
+  /// The colours of its list and category, where they have one.
+  final List<String> marks;
 
   /// Charged within the week, so the note is said in a warmer colour.
   final bool soon;
@@ -42,38 +46,55 @@ class SubRow extends StatelessWidget {
     final pkr = free || cost.currency == home ? null : toHome(cost.amount, cost.currency, rates);
     final converted = pkr == null ? null : '≈ ${money(pkr)}';
     return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
+      padding: EdgeInsets.only(bottom: compact ? 4 : 8),
       child: Press(
-        onTap: onTap,
+        onTap: () {
+          takeFlight(sub.id, context);
+          onTap();
+        },
         onLongPress: onLongPress,
-        label: '${picked == null ? '' : picked! ? 'Selected, ' : 'Not selected, '}${sub.name}, $note, $price${converted == null ? '' : ', $converted'}',
+        label: '${picked == null ? '' : picked! ? 'Selected, ' : 'Not selected, '}${sub.name}, ${sub.about.isEmpty ? '' : '${sub.about}, '}$note, $price${converted == null ? '' : ', $converted'}',
         radius: inSheet ? 8 : 10,
         child: Ink(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          padding: EdgeInsets.symmetric(horizontal: compact ? 12 : 16, vertical: compact ? 4 : 8),
           decoration: BoxDecoration(
-            color: picked == true ? const Color(0x334C7DFF) : inSheet ? const Color(0x12FFFFFF) : card,
-            borderRadius: BorderRadius.circular(inSheet ? 8 : 10),
+            color: picked == true ? accent.withAlpha(0x33) : inSheet ? const Color(0x12FFFFFF) : card,
+            borderRadius: corner(inSheet ? 8 : 10),
           ),
           child: ExcludeSemantics(
             child: ConstrainedBox(
-              constraints: BoxConstraints(minHeight: inSheet ? 52 : 48),
+              constraints: BoxConstraints(minHeight: compact ? 44 : inSheet ? 52 : 48),
               child: Row(
                 children: [
                   if (picked == true)
-                    Container(width: 40, height: 40, alignment: Alignment.center, decoration: BoxDecoration(color: accent, borderRadius: BorderRadius.circular(8)), child: const Glyph(Glyph.check, size: 20, color: onAccent))
+                    Container(width: compact ? 32 : 40, height: compact ? 32 : 40, alignment: Alignment.center, decoration: BoxDecoration(color: accent, borderRadius: corner(8)), child: Glyph(Glyph.check, size: 20, color: onAccent))
                   else
-                    ServiceIcon(sub.icon, logo: sub.logo, name: sub.name, size: 40),
+                    Flies(id: sub.id, place: context, child: ServiceIcon(sub.icon, logo: sub.logo, name: sub.name, size: compact ? 32 : 40)),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text(sub.name, style: bold.copyWith(fontSize: 16), overflow: TextOverflow.ellipsis),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Flexible(child: Text(sub.name, style: bold.copyWith(fontSize: 16), overflow: TextOverflow.ellipsis)),
+                            for (final mark in marks)
+                              Container(
+                                width: 8,
+                                height: 8,
+                                margin: const EdgeInsets.only(left: 6),
+                                decoration: BoxDecoration(color: tintColours[mark], shape: BoxShape.circle),
+                              ),
+                          ],
+                        ),
+                        if (sub.about.isNotEmpty) Text(sub.about, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: pale, fontSize: 13, fontWeight: FontWeight.w500)),
                         Text(note, style: dim.copyWith(fontSize: 13, color: soon ? warm : soft)),
                       ],
                     ),
                   ),
+                  const SizedBox(width: 12),
                   // Shrinks rather than overflows at large text sizes.
                   ConstrainedBox(
                     constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * .32),
@@ -137,19 +158,20 @@ String cycleName(Subscription s) => switch (s.cycle) {
 
 /// A wide button. The canvas uses teal, grey and white ones.
 class BigButton extends StatelessWidget {
-  const BigButton(
+  BigButton(
     this.text, {
     super.key,
     required this.onTap,
     this.glyph,
-    this.color = accent,
-    this.textColor = onAccent,
+    Color? color,
+    Color? textColor,
     this.height = 60,
     this.radius = 10,
     this.fontSize = 16,
     this.shadow = false,
     this.said,
-  });
+  }) : color = color ?? accent,
+       textColor = textColor ?? onAccent;
 
   /// What a screen reader hears, when the words shown are cut short.
   final String? said;
@@ -172,7 +194,7 @@ class BigButton extends StatelessWidget {
     shadow: shadow ? const [BoxShadow(color: Color(0x80000000), blurRadius: 28, offset: Offset(0, 10))] : null,
     child: Ink(
       height: height,
-      decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(radius)),
+      decoration: BoxDecoration(color: color, borderRadius: corner(radius)),
       child: ExcludeSemantics(
         child: Row(
           mainAxisAlignment: MainAxisAlignment.center,
@@ -203,7 +225,7 @@ class ActionRows extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => DecoratedBox(
-    decoration: BoxDecoration(color: const Color(0x14FFFFFF), borderRadius: BorderRadius.circular(radius)),
+    decoration: BoxDecoration(color: const Color(0x14FFFFFF), borderRadius: corner(radius)),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -272,7 +294,7 @@ class IconTap extends StatelessWidget {
     child: Ink(
       width: 44,
       height: 44,
-      decoration: BoxDecoration(color: fill, borderRadius: BorderRadius.circular(8)),
+      decoration: BoxDecoration(color: fill, borderRadius: corner(8)),
       child: Center(child: Glyph(path, size: size, color: onTap == null ? raised : ink)),
     ),
   );
@@ -280,7 +302,7 @@ class IconTap extends StatelessWidget {
 
 /// A rounded pill, 44 high.
 class Pill extends StatelessWidget {
-  const Pill({super.key, required this.label, required this.child, required this.onTap, this.color = card});
+  Pill({super.key, required this.label, required this.child, required this.onTap, Color? color}) : color = color ?? card;
 
   final String label;
   final Widget child;
@@ -295,7 +317,7 @@ class Pill extends StatelessWidget {
     child: Ink(
       height: 44,
       padding: const EdgeInsets.symmetric(horizontal: 16),
-      decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(12)),
+      decoration: BoxDecoration(color: color, borderRadius: corner(12)),
       child: ExcludeSemantics(child: Center(widthFactor: 1, child: child)),
     ),
   );
@@ -348,7 +370,7 @@ class SheetTitle extends StatelessWidget {
 }
 
 /// One part of a dialog, following the box in.
-Widget dialogPart(int i, Widget child) => Reveal(index: i, time: const Duration(milliseconds: 200), step: 13, rise: 8, scale: 1, child: child);
+Widget dialogPart(int i, Widget child) => Reveal(index: i, time: Puff.part, step: 13, rise: 8, scale: 1, child: child);
 
 /// The grip at the top of a drawer.
 class Grip extends StatelessWidget {
@@ -359,7 +381,7 @@ class Grip extends StatelessWidget {
     child: Container(
       width: 38,
       height: 5,
-      decoration: BoxDecoration(color: const Color(0xFF6B6B70), borderRadius: BorderRadius.circular(4)),
+      decoration: BoxDecoration(color: const Color(0xFF6B6B70), borderRadius: corner(4)),
     ),
   );
 }
@@ -367,7 +389,7 @@ class Grip extends StatelessWidget {
 /// A drawer that floats 8 points in from the edges. With [top] it reaches
 /// that far down from the top of the screen; without, it fits its content.
 class Floating extends StatelessWidget {
-  const Floating({super.key, required this.child, this.top, this.color = const Color(0xFF1F2229), this.gradient, this.padding = const EdgeInsets.fromLTRB(16, 12, 16, 16)});
+  Floating({super.key, required this.child, this.top, Color? color, this.gradient, this.padding = const EdgeInsets.fromLTRB(16, 12, 16, 16)}) : color = color ?? card;
 
   final Widget child;
   final double? top;
@@ -382,7 +404,7 @@ class Floating extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
       child: Material(
         color: color,
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: corner(18),
         clipBehavior: Clip.antiAlias,
         child: Container(
           height: height,

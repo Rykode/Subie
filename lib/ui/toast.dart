@@ -8,10 +8,11 @@ import 'package:flutter/material.dart';
 
 import '../puff/ease.dart';
 import '../puff/puff.dart';
+import 'feel.dart';
 import 'parts.dart';
 import 'theme.dart';
 
-typedef _Note = ({Key key, String text, VoidCallback onUndo});
+typedef _Note = ({Key key, String text, String? name, VoidCallback onUndo});
 
 final _notes = ValueNotifier<List<_Note>>(const []);
 
@@ -46,9 +47,10 @@ final NavigatorObserver toastWatch = _Watch();
 /// For when what could be undone has been overtaken, as by a restore.
 void clearUndo() => _notes.value = const [];
 
-/// At most four; the oldest goes first.
-void showUndo(String text, VoidCallback onUndo) {
-  final next = [..._notes.value, (key: UniqueKey(), text: text, onUndo: onUndo)];
+/// At most four; the oldest goes first. [name], where [text] starts with one,
+/// is what gives way when there isn't room for all of it.
+void showUndo(String text, VoidCallback onUndo, {String? name}) {
+  final next = [..._notes.value, (key: UniqueKey(), text: text, name: name, onUndo: onUndo)];
   _notes.value = next.length > 4 ? next.sublist(next.length - 4) : next;
 }
 
@@ -99,7 +101,7 @@ class _ToastState extends State<_Toast> with SingleTickerProviderStateMixin {
   static final _toss = GsapEase('back.out(1.5)');
   static final _dive = GsapEase('power3.in');
 
-  late final _time = AnimationController(vsync: this, duration: const Duration(milliseconds: 533), reverseDuration: const Duration(milliseconds: 300));
+  late final _time = AnimationController(vsync: this, duration: Puff.toastIn, reverseDuration: Puff.toastOut);
   Timer? _life;
   Timer? _tick;
 
@@ -155,6 +157,40 @@ class _ToastState extends State<_Toast> with SingleTickerProviderStateMixin {
     super.dispose();
   }
 
+  /// The words, with a long name cut short so that what was done still shows.
+  Widget _said() => LayoutBuilder(
+    builder: (context, box) {
+      final text = widget.note.text;
+      final name = widget.note.name;
+      final style = bold.copyWith(fontSize: 14);
+      var shown = text;
+      var lines = 2;
+      if (name != null && text.startsWith(name)) {
+        final rest = text.substring(name.length);
+        final letters = name.characters.toList();
+        final painter = TextPainter(textDirection: Directionality.of(context), textScaler: MediaQuery.textScalerOf(context));
+        bool fits(String s) {
+          painter
+            ..text = TextSpan(text: s, style: DefaultTextStyle.of(context).style.merge(style))
+            ..maxLines = lines
+            ..layout(maxWidth: box.maxWidth);
+          return !painter.didExceedMaxLines;
+        }
+
+        // A few letters of the name stay; past that it takes another line.
+        for (; lines <= 4; lines++) {
+          shown = text;
+          for (var n = letters.length - 1; !fits(shown) && n >= 3; n--) {
+            shown = '${letters.take(n).join().trimRight()}…$rest';
+          }
+          if (fits(shown)) break;
+        }
+        painter.dispose();
+      }
+      return Text(shown, semanticsLabel: text, style: style, maxLines: lines, overflow: TextOverflow.ellipsis);
+    },
+  );
+
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
     animation: _time,
@@ -186,7 +222,7 @@ class _ToastState extends State<_Toast> with SingleTickerProviderStateMixin {
         child: Material(
           color: raised,
           elevation: 8,
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: corner(8),
           clipBehavior: Clip.antiAlias,
           child: Stack(children: [
             Positioned(
@@ -194,13 +230,17 @@ class _ToastState extends State<_Toast> with SingleTickerProviderStateMixin {
               right: 16,
               bottom: 3,
               height: 3,
-              child: ExcludeSemantics(child: FractionallySizedBox(alignment: Alignment.centerLeft, widthFactor: _remains, child: const ColoredBox(color: accent))),
+              child: ExcludeSemantics(child: FractionallySizedBox(alignment: Alignment.centerLeft, widthFactor: _remains, child: ColoredBox(color: accent))),
             ),
             Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 8, 10),
             child: Row(
               children: [
-                Expanded(child: Text(widget.note.text, style: bold.copyWith(fontSize: 14), maxLines: 2, overflow: TextOverflow.ellipsis)),
+                if (widget.note.text.endsWith('marked paid')) ...[
+                  const ExcludeSemantics(child: DrawnTick(size: 18, color: Color(0xFF86EFAC))),
+                  const SizedBox(width: 10),
+                ],
+                Expanded(child: _said()),
                 const SizedBox(width: 8),
                 Pill(
                   label: 'Undo',
@@ -213,7 +253,7 @@ class _ToastState extends State<_Toast> with SingleTickerProviderStateMixin {
                     widget.note.onUndo();
                     _leave();
                   },
-                  child: Text('Undo', style: bold.copyWith(fontSize: 14, color: const Color(0xFF9DB8FF))),
+                  child: Text('Undo', style: bold.copyWith(fontSize: 14, color: Color.lerp(accent, Colors.white, .45)!)),
                 ),
               ],
             ),

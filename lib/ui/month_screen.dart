@@ -2,7 +2,6 @@
 library;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../data/store.dart';
 import '../data/subscription.dart';
@@ -10,6 +9,7 @@ import '../puff/puff.dart';
 import 'cancelled.dart';
 import 'extras.dart';
 import 'form_screen.dart';
+import 'feel.dart';
 import 'glyph.dart';
 import 'lock.dart';
 import 'parts.dart';
@@ -79,7 +79,7 @@ class _MonthScreenState extends State<MonthScreen> with WidgetsBindingObserver {
   }
 
   void _go(int by) {
-    if (by != 0) HapticFeedback.selectionClick();
+    if (by != 0) Buzz.pick();
     setState(() {
       _direction = by.sign;
       _seen.removeWhere((id) => id is DateTime || id is (DateTime, int));
@@ -148,7 +148,10 @@ class _MonthScreenState extends State<MonthScreen> with WidgetsBindingObserver {
   /// The ones picked, while several are being dealt with.
   final _picked = <String>{};
 
-  void _pick(String id) => setState(() => _picked.contains(id) ? _picked.remove(id) : _picked.add(id));
+  void _pick(String id) {
+    Buzz.pick();
+    setState(() => _picked.contains(id) ? _picked.remove(id) : _picked.add(id));
+  }
 
   List<Subscription> get _chosen => [for (final s in store.items) if (_picked.contains(s.id)) s];
 
@@ -159,6 +162,7 @@ class _MonthScreenState extends State<MonthScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _pauseAll(bool pause) async {
+    Buzz.pick();
     final changed = [for (final s in _chosen) s.setPaused(pause, store.today)];
     _done();
     await store.saveAll(changed);
@@ -177,8 +181,9 @@ class _MonthScreenState extends State<MonthScreen> with WidgetsBindingObserver {
     final gone = [for (final s in _chosen) (s, store.indexOf(s.id))];
     if (gone.isEmpty) return;
     _done();
+    Buzz.gone();
     final mark = store.renameMark;
-    showUndo(gone.length == 1 ? '${gone.first.$1.name} deleted' : '${gone.length} subscriptions deleted', () => store.putBackAll(gone, since: mark));
+    showUndo(gone.length == 1 ? '${gone.first.$1.name} deleted' : '${gone.length} subscriptions deleted', () => store.putBackAll(gone, since: mark), name: gone.length == 1 ? gone.first.$1.name : null);
     await store.removeAll({for (final g in gone) g.$1.id});
   }
 
@@ -188,16 +193,25 @@ class _MonthScreenState extends State<MonthScreen> with WidgetsBindingObserver {
       children: [
         IconTap(Glyph.close, 'Stop selecting', _done),
         const SizedBox(width: 8),
-        Expanded(child: Text('${_picked.length} selected', style: bold.copyWith(fontSize: 16))),
-        TextTap('Select all', onTap: () => setState(() => _picked.addAll([for (final s in all) s.id]))),
+        Expanded(
+          child: FittedBox(
+            alignment: Alignment.centerLeft,
+            fit: BoxFit.scaleDown,
+            child: Text('${_picked.length} selected', maxLines: 1, style: bold.copyWith(fontSize: 16)),
+          ),
+        ),
+        TextTap('Select all', onTap: () {
+          Buzz.pick();
+          setState(() => _picked.addAll([for (final s in all) s.id]));
+        }),
       ],
     ),
   );
 
   Widget _pickActions() {
     final pause = _chosen.any((s) => !s.paused);
-    Widget button(String text, VoidCallback onTap, {Color color = raised, Color textColor = ink}) =>
-        Expanded(child: BigButton(text, color: color, textColor: textColor, fontSize: 14, onTap: onTap));
+    Widget button(String text, VoidCallback onTap, {Color? color, Color textColor = ink}) =>
+        Expanded(child: BigButton(text, color: color ?? raised, textColor: textColor, fontSize: 14, onTap: onTap));
     return Row(
       children: [
         button(pause ? 'Pause' : 'Resume', () => _pauseAll(pause)),
@@ -217,36 +231,71 @@ class _MonthScreenState extends State<MonthScreen> with WidgetsBindingObserver {
 
   void _open(Subscription s) => _sheet((_) => SubSheet(store: store, id: s.id));
 
-  /// What a swipe on a row offers: paid, when a charge is near, else pause,
-  /// and delete. Editing is in the drawer a tap away.
+  /// What a swipe on a row offers, as chosen in Settings. Until it is: paid,
+  /// when a charge is near, else pause, and delete.
   List<SwipeAction> _actions(Subscription s) {
     final next = s.next(store.today);
     final due = next != null && !s.isPaid(next) && next.difference(store.today).inDays <= 31;
+    final picked = store.swipe;
+    // One that has ended has nothing left to pause.
+    final pause = picked.contains('pause') && (s.paused || next != null) && (store.swipeChosen || !due);
+    // Read when tapped: it may have changed since the row was built.
+    void current(void Function(Subscription) act) {
+      for (final now in store.items.where((e) => e.id == s.id)) {
+        act(now);
+      }
+    }
+
     return [
-      if (due)
+      if (due && picked.contains('paid'))
         (
           label: 'Paid',
           glyph: Glyph.check,
           color: const Color(0xFF26382F),
           textColor: const Color(0xFF86EFAC),
           onTap: () {
+            Buzz.done();
             store.markPaid(s.id, next);
-            showUndo('${s.name} marked paid', () => store.markUnpaid(s.id, next));
+            showUndo('${s.name} marked paid', () => store.markUnpaid(s.id, next), name: s.name);
           },
-        )
-      else
+        ),
+      if (pause)
         (
           label: s.paused ? 'Resume' : 'Pause',
           glyph: Glyph.upDown,
           color: raised,
           textColor: ink,
           onTap: () {
+            Buzz.pick();
             // Read again: a logo may have landed since the row was built.
             for (final now in store.items.where((e) => e.id == s.id)) {
               store.save(now.setPaused(!now.paused, store.today));
             }
           },
         ),
+      if (picked.contains('edit'))
+        (
+          label: 'Edit',
+          glyph: Glyph.pencil,
+          color: raised,
+          textColor: ink,
+          onTap: () {
+            Buzz.pick();
+            current((now) => Navigator.push(context, MaterialPageRoute<void>(settings: const RouteSettings(name: 'form'), builder: (_) => FormScreen(store: store, existing: now))));
+          },
+        ),
+      if (picked.contains('duplicate'))
+        (
+          label: 'Duplicate',
+          glyph: Glyph.plus,
+          color: raised,
+          textColor: ink,
+          onTap: () {
+            Buzz.pick();
+            current((now) => openForm(context, store, copy: now));
+          },
+        ),
+      if (picked.contains('delete'))
       (
         label: 'Delete',
         glyph: Glyph.close,
@@ -256,8 +305,9 @@ class _MonthScreenState extends State<MonthScreen> with WidgetsBindingObserver {
           final at = store.indexOf(s.id);
           if (at < 0) return;
           final gone = store.items[at];
+          Buzz.gone();
           final mark = store.renameMark;
-          showUndo('${gone.name} deleted', () => store.putBackAll([(gone, at)], since: mark));
+          showUndo('${gone.name} deleted', () => store.putBackAll([(gone, at)], since: mark), name: gone.name);
           store.removeAll({gone.id});
         },
       ),
@@ -308,82 +358,7 @@ class _MonthScreenState extends State<MonthScreen> with WidgetsBindingObserver {
                       padding: const EdgeInsets.fromLTRB(20, 0, 20, 100),
                       children: [
                         const SizedBox(height: 8),
-                        // The total and the calendar turn together.
-                        TurnSwipe(
-                          onTurn: _go,
-                          child: Column(children: [_head(all), const SizedBox(height: 16), _calendar(context)]),
-                        ),
-                        if (store.unreadable > 0)
-                          Container(
-                            margin: const EdgeInsets.only(top: 24),
-                            padding: const EdgeInsets.all(16),
-                            decoration: BoxDecoration(color: card, borderRadius: BorderRadius.circular(10)),
-                            child: Text(
-                              "Some saved subscriptions couldn't be read. They are set aside, not deleted. Restore a backup to get them back.",
-                              style: bold.copyWith(fontSize: 14, color: danger),
-                            ),
-                          ),
-                        if (!picking) UseCard(store: store, onNo: (id) => _sheet((_) => SubSheet(store: store, id: id))),
-                        if (all.isNotEmpty) ...[
-                          const SizedBox(height: 16),
-                          // The order goes under the title when large text leaves no room.
-                          SizedBox(
-                            width: double.infinity,
-                            child: Wrap(
-                              alignment: WrapAlignment.spaceBetween,
-                              crossAxisAlignment: WrapCrossAlignment.center,
-                              spacing: 8,
-                              children: [
-                                // Its own words to a screen reader, apart from the button.
-                                Semantics(
-                                  container: true,
-                                  header: true,
-                                  child: Text.rich(
-                                    TextSpan(children: [
-                                      TextSpan(text: 'All subscriptions', style: bold.copyWith(fontSize: 16)),
-                                      TextSpan(text: '  ${all.length}', style: dim.copyWith(fontSize: 13, fontWeight: FontWeight.w500)),
-                                    ]),
-                                  ),
-                                ),
-                                Builder(
-                                  builder: (anchor) => Press(
-                                    onTap: () => _sortBy(anchor),
-                                    label: 'Sort by ${Store.sorts[store.sort]}',
-                                    radius: 8,
-                                    child: ExcludeSemantics(
-                                      child: ConstrainedBox(
-                                        constraints: const BoxConstraints(minHeight: 44),
-                                        child: Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            Flexible(child: Text(Store.sorts[store.sort]!, style: dim.copyWith(fontSize: 13))),
-                                            const SizedBox(width: 4),
-                                            const Glyph(Glyph.upDown, size: 14),
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          for (var i = 0; i < all.length; i++)
-                            Reveal(
-                              key: ValueKey((store.sort, all[i].id)),
-                              id: (store.sort, all[i].id),
-                              seen: _seen,
-                              index: _settled ? 0 : i,
-                              rise: _settled ? Puff.scrollRise : Puff.rise,
-                              child: picking
-                                  ? SubRow(all[i], rates: store.rates, note: rowNote(all[i], store.today), picked: _picked.contains(all[i].id), soon: chargesSoon(all[i], store.today), onTap: () => _pick(all[i].id))
-                                  : SwipeRow(
-                                      actions: _actions(all[i]),
-                                      child: SubRow(all[i], rates: store.rates, note: rowNote(all[i], store.today), soon: chargesSoon(all[i], store.today), onTap: () => _open(all[i]), onLongPress: () => _pick(all[i].id)),
-                                    ),
-                            ),
-                        ],
+                        ..._home(context, all, picking),
                         if (store.cancelled.isNotEmpty)
                           Padding(padding: const EdgeInsets.only(top: 16), child: CancelledRow(store: store)),
                       ],
@@ -391,7 +366,7 @@ class _MonthScreenState extends State<MonthScreen> with WidgetsBindingObserver {
                   )),
                 ],
               ),
-              const Positioned(
+              Positioned(
                 left: 0,
                 right: 0,
                 bottom: 0,
@@ -402,7 +377,7 @@ class _MonthScreenState extends State<MonthScreen> with WidgetsBindingObserver {
                       gradient: LinearGradient(
                         begin: Alignment.topCenter,
                         end: Alignment.bottomCenter,
-                        colors: [Color(0x0015171C), bg],
+                        colors: [bg.withAlpha(0), bg],
                         stops: [0, .7],
                       ),
                     ),
@@ -431,6 +406,139 @@ class _MonthScreenState extends State<MonthScreen> with WidgetsBindingObserver {
     ),
   );
 
+  /// The home screen's parts, as Settings orders them. What sits together
+  /// above or below the list turns with the month together.
+  List<Widget> _home(BuildContext context, List<Subscription> all, bool picking) {
+    final hidden = store.homeHidden;
+    final head = _head(all, totalShown: !hidden.contains('total'));
+    final out = <Widget>[];
+    var turning = <Widget>[head.nav];
+    var first = true;
+    // Near the top, where an empty screen is looked at.
+    var welcome = store.items.isEmpty;
+    if (welcome && hidden.contains('total')) {
+      turning.add(_welcome());
+      welcome = false;
+      first = false;
+    }
+    void flush() {
+      if (turning.isEmpty) return;
+      out.add(TurnSwipe(onTurn: _go, child: Column(children: turning)));
+      turning = [];
+    }
+
+    void part(Widget child, double gap) {
+      turning.add(first ? child : Padding(padding: EdgeInsets.only(top: gap), child: child));
+      first = false;
+    }
+
+    for (final name in store.homeOrder) {
+      if (hidden.contains(name)) continue;
+      switch (name) {
+        case 'total':
+          part(head.total, 12);
+          if (welcome) part(_welcome(), 0);
+          welcome = false;
+        case 'next':
+          if (head.next case final next?) part(next, 12);
+        case 'calendar':
+          part(_calendar(context), 16);
+        default:
+          flush();
+          out.addAll(_list(context, all, picking));
+          first = false;
+      }
+    }
+    flush();
+    return [
+      ...out,
+      if (hidden.contains('list')) ..._notices(picking),
+    ];
+  }
+
+  List<Widget> _notices(bool picking) => [
+    if (store.unreadable > 0)
+      Container(
+        margin: const EdgeInsets.only(top: 24),
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(color: card, borderRadius: corner(10)),
+        child: Text(
+          "Some saved subscriptions couldn't be read. They are set aside, not deleted. Restore a backup to get them back.",
+          style: bold.copyWith(fontSize: 14, color: danger),
+        ),
+      ),
+    // Stays while picking, so the rows don't move under the finger.
+    IgnorePointer(ignoring: picking, child: UseCard(store: store, onNo: (id) => _sheet((_) => SubSheet(store: store, id: id)))),
+  ];
+
+  List<Widget> _list(BuildContext context, List<Subscription> all, bool picking) => [
+    ..._notices(picking),
+    if (all.isNotEmpty) ...[
+      const SizedBox(height: 16),
+      // The order goes under the title when large text leaves no room.
+      SizedBox(
+        width: double.infinity,
+        child: Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 8,
+          children: [
+            // Its own words to a screen reader, apart from the button.
+            Semantics(
+              container: true,
+              header: true,
+              child: Text.rich(
+                TextSpan(children: [
+                  TextSpan(text: 'All subscriptions', style: bold.copyWith(fontSize: 16)),
+                  TextSpan(text: '  ${all.length}', style: dim.copyWith(fontSize: 13, fontWeight: FontWeight.w500)),
+                ]),
+              ),
+            ),
+            Builder(
+              builder: (anchor) => Press(
+                onTap: () => _sortBy(anchor),
+                label: 'Sort by ${Store.sorts[store.sort]}',
+                radius: 8,
+                child: ExcludeSemantics(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 44),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Flexible(child: Text(Store.sorts[store.sort]!, style: dim.copyWith(fontSize: 13))),
+                        const SizedBox(width: 4),
+                        const Glyph(Glyph.upDown, size: 14),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+      const SizedBox(height: 4),
+      for (var i = 0; i < all.length; i++)
+        Reveal(
+          key: ValueKey((store.sort, all[i].id)),
+          id: (store.sort, all[i].id),
+          seen: _seen,
+          index: _settled ? 0 : i,
+          rise: _settled ? Puff.scrollRise : Puff.rise,
+          child: picking
+              ? SubRow(all[i], rates: store.rates, marks: store.marks(all[i]), note: rowNote(all[i], store.today), picked: _picked.contains(all[i].id), soon: chargesSoon(all[i], store.today), onTap: () => _pick(all[i].id))
+              : _swiped(all[i], SubRow(all[i], rates: store.rates, marks: store.marks(all[i]), note: rowNote(all[i], store.today), soon: chargesSoon(all[i], store.today), onTap: () => _open(all[i]), onLongPress: () => _pick(all[i].id))),
+        ),
+    ],
+  ];
+
+  /// A row with nothing to offer, such as only Paid with no charge near,
+  /// doesn't swipe.
+  Widget _swiped(Subscription s, Widget row) {
+    final actions = _actions(s);
+    return actions.isEmpty ? row : SwipeRow(actions: actions, child: row);
+  }
+
   Widget _listMenu() => Builder(
     builder: (anchor) => Press(
       label: 'Choose a list',
@@ -455,7 +563,7 @@ class _MonthScreenState extends State<MonthScreen> with WidgetsBindingObserver {
     ),
   );
 
-  Widget _head(List<Subscription> all) {
+  ({Widget nav, Widget total, Widget? next}) _head(List<Subscription> all, {required bool totalShown}) {
     final days = store.chargeDays(_month);
     final yearly = days.values.any((l) => l.any((s) => s.cycle == Cycle.yearly));
     final now = DateTime(store.today.year, store.today.month);
@@ -471,14 +579,11 @@ class _MonthScreenState extends State<MonthScreen> with WidgetsBindingObserver {
     final orange = yearly && !paid && !empty;
     final spend = store.budget > 0 ? store.monthSpend(_month) : 0;
     // Said only when the month is out of the ordinary.
-    final chip = unknown ? 'Rate missing' : empty ? 'Nothing due' : paid ? 'All paid' : store.budget > 0 && spend > store.budget ? null : yearly ? 'Yearly charge this month' : null;
+    final chip = unknown ? 'Rate missing' : empty ? 'Nothing due' : paid ? 'All paid' : store.budget > 0 && spend > store.budget && !store.figuresHidden.contains('budget') ? null : yearly ? 'Yearly charge this month' : null;
     final after = unknown ? 'some prices are left out' : empty || paid ? null : current ? 'left to pay' : 'due';
-    return Reveal(
-      id: ('head', 0),
-      seen: _seen,
-      child: Column(
-        children: [
-          Row(
+    Widget arrive(int i, Widget child) => Reveal(id: ('head', i), seen: _seen, index: i, child: child);
+    return (
+      nav: arrive(0, Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               IconTap(Glyph.left, 'Previous month', () => _go(-1), size: 18),
@@ -508,24 +613,22 @@ class _MonthScreenState extends State<MonthScreen> with WidgetsBindingObserver {
               const SizedBox(width: 8),
               IconTap(Glyph.right, 'Next month', () => _go(1), size: 18),
             ],
-          ),
-          Container(
+          )),
+      total: arrive(1, Container(
             width: double.infinity,
             padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(color: card, borderRadius: BorderRadius.circular(10)),
+            decoration: BoxDecoration(color: card, borderRadius: corner(10)),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-              SizedBox(
-                height: 52,
-                child: FittedBox(
-                  alignment: Alignment.centerLeft,
-                  fit: BoxFit.scaleDown,
-                  child: RollingNumber(homeMoney(amount), style: bold.copyWith(fontSize: 40, color: ink)),
-                ),
-              ),
+              _total(amount),
               const SizedBox(height: 4),
-              if (all.isEmpty && !unknown)
+              if (store.look('totalView') != 'month')
+                Text(
+                  '${store.look('totalView') == 'year' ? 'in all of ${_month.year}' : 'a day, on average in ${_month.year}'}${store.shown.any((s) => s.lacksRate(DateTime(_month.year), DateTime(_month.year, 12, 31), known)) ? ', some prices are left out' : ''}',
+                  style: const TextStyle(color: soft, fontSize: 13, fontWeight: FontWeight.w500),
+                )
+              else if (all.isEmpty && !unknown)
                 Text(store.items.isEmpty ? 'Nothing added yet' : store.shown.isEmpty ? 'Nothing in this list yet' : 'Nothing active', style: TextStyle(color: soft, fontSize: 13, fontWeight: FontWeight.w500))
               else
                 Wrap(
@@ -536,7 +639,7 @@ class _MonthScreenState extends State<MonthScreen> with WidgetsBindingObserver {
                     if (chip != null)
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                        decoration: BoxDecoration(color: orange || unknown ? const Color(0xFF44262A) : const Color(0xFF1E3A2B), borderRadius: BorderRadius.circular(6)),
+                        decoration: BoxDecoration(color: orange || unknown ? const Color(0xFF44262A) : const Color(0xFF1E3A2B), borderRadius: corner(6)),
                         child: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
@@ -548,19 +651,17 @@ class _MonthScreenState extends State<MonthScreen> with WidgetsBindingObserver {
                     if (after != null) Text(after, style: const TextStyle(color: soft, fontSize: 13, fontWeight: FontWeight.w500)),
                   ],
                 ),
-              _summary(current: current, unknown: unknown, empty: empty, spend: spend, days: days),
+              // The figures are the month's, so they go with the month's total.
+              if (store.look('totalView') == 'month') _summary(current: current, unknown: unknown, empty: empty, spend: spend, days: days),
               ],
             ),
-          ),
-          if (store.items.isEmpty) _welcome(),
-          if (current) _nextCharge(unknown: unknown, empty: empty),
-        ],
-      ),
+          )),
+      next: switch (current ? _nextCharge(unknown: unknown, empty: empty, totalShown: totalShown) : null) { final due? => arrive(2, due), null => null },
     );
   }
 
   /// What is charged soonest and not yet marked paid.
-  Widget _nextCharge({required bool unknown, required bool empty}) {
+  Widget? _nextCharge({required bool unknown, required bool empty, required bool totalShown}) {
     final today = store.today;
     final due = <(DateTime, Subscription)>[];
     for (final s in store.shown) {
@@ -575,10 +676,10 @@ class _MonthScreenState extends State<MonthScreen> with WidgetsBindingObserver {
         }
       }
     }
-    if (due.isEmpty) return const SizedBox.shrink();
+    if (due.isEmpty) return null;
     final week = store.dueSoon();
     // No row of figures to say the week in.
-    final alone = (unknown || empty) && store.budget <= 0;
+    final alone = !totalShown || store.look('totalView') != 'month' || _rowless(counting: !unknown && !empty);
     // Of those on one day, the dearest is named.
     // Without a rate the bare number has to do.
     num worth((DateTime, Subscription) e) {
@@ -600,21 +701,21 @@ class _MonthScreenState extends State<MonthScreen> with WidgetsBindingObserver {
     final stacked = MediaQuery.textScalerOf(context).scale(16) >= 20 || MediaQuery.sizeOf(context).width < 300;
     // Marking paid what is months away would be a slip, not a wish.
     final payable = away <= 31;
-    final extra = alone && week > 0 ? '${homeMoney(week)} in 7\u00a0days' : null;
+    final extra = alone && week > 0 && !store.figuresHidden.contains('week') ? '${homeMoney(week)} in 7\u00a0days' : null;
     Widget paid() => Press(
       onTap: () {
         // The next charge's button lands under the finger.
         holdTaps();
-        HapticFeedback.mediumImpact();
+        Buzz.done();
         store.markPaid(s.id, day);
-        showUndo('${s.name} marked paid', () => store.markUnpaid(s.id, day));
+        showUndo('${s.name} marked paid', () => store.markUnpaid(s.id, day), name: s.name);
       },
       label: 'Mark ${s.name} paid',
       radius: 8,
       child: Ink(
         height: 44,
         padding: const EdgeInsets.symmetric(horizontal: 12),
-        decoration: BoxDecoration(color: raised, borderRadius: BorderRadius.circular(8)),
+        decoration: BoxDecoration(color: raised, borderRadius: corner(8)),
         child: ExcludeSemantics(
           child: Row(
             mainAxisSize: MainAxisSize.min,
@@ -628,9 +729,8 @@ class _MonthScreenState extends State<MonthScreen> with WidgetsBindingObserver {
       ),
     );
     return Container(
-      margin: const EdgeInsets.only(top: 12),
       padding: const EdgeInsets.all(8),
-      decoration: BoxDecoration(color: card, borderRadius: BorderRadius.circular(10)),
+      decoration: BoxDecoration(color: card, borderRadius: corner(10)),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -638,15 +738,18 @@ class _MonthScreenState extends State<MonthScreen> with WidgetsBindingObserver {
             children: [
               Expanded(
                 child: Press(
-                  onTap: () => _open(s),
-                  label: 'Next charge, ${s.name}, $when, $price${extra == null ? '' : ', ${homeMoney(week)} in the next 7 days'}',
+                  onTap: () {
+                    takeFlight(s.id, 'next');
+                    _open(s);
+                  },
+                  label: 'Next charge, ${s.name}, ${s.about.isEmpty ? '' : '${s.about}, '}$when, $price${extra == null ? '' : ', ${homeMoney(week)} in the next 7 days'}',
                   radius: 8,
                   child: ExcludeSemantics(
                     child: Padding(
                       padding: const EdgeInsets.all(4),
                       child: Row(
                         children: [
-                          ServiceIcon(s.icon, logo: s.logo, name: s.name, size: 44),
+                          Flies(id: s.id, place: 'next', child: ServiceIcon(s.icon, logo: s.logo, name: s.name, size: 44)),
                           const SizedBox(width: 12),
                           Expanded(
                             child: Column(
@@ -654,6 +757,7 @@ class _MonthScreenState extends State<MonthScreen> with WidgetsBindingObserver {
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 Text(s.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: bold.copyWith(fontSize: 16)),
+                                if (s.about.isNotEmpty) Text(s.about, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: pale, fontSize: 13, fontWeight: FontWeight.w500)),
                                 Text('$price, $when', style: dim.copyWith(fontSize: 13, color: away < 7 ? warm : soft)),
                                 if (extra != null) Text(extra, style: dim),
                               ],
@@ -674,6 +778,49 @@ class _MonthScreenState extends State<MonthScreen> with WidgetsBindingObserver {
     );
   }
 
+  /// Neither what is paid nor the budget is shown under the total, so the
+  /// week's figure is said on the next charge's card.
+  bool _rowless({required bool counting}) {
+    final hidden = store.figuresHidden;
+    return !(counting && !hidden.contains('paid')) && !(store.budget > 0 && !hidden.contains('budget'));
+  }
+
+  /// The total as Settings has it: the month, its year, or a day of that year.
+  Widget _total(num monthly) {
+    final view = store.look('totalView');
+    final days = DateTime.utc(_month.year + 1).difference(DateTime.utc(_month.year)).inDays;
+    final amount = switch (view) {
+      'year' => store.yearTotal(_month.year),
+      'day' => store.yearTotal(_month.year) / days,
+      _ => monthly,
+    };
+    final next = switch (view) { 'month' => 'year', 'year' => 'day', _ => 'month' };
+    return Press(
+      onTap: () {
+        Buzz.pick();
+        store.setLook('totalView', next);
+      },
+      label: 'Total, tap to show ${switch (next) { 'year' => 'the year', 'day' => 'a day', _ => 'the month' }}',
+      radius: 8,
+      child: SizedBox(
+        height: 52,
+        width: double.infinity,
+        child: FittedBox(
+          alignment: Alignment.centerLeft,
+          fit: BoxFit.scaleDown,
+          child: Row(
+            children: [
+              // A day's share is small: without its decimals it could read as nothing.
+              RollingNumber(money(inUnits(amount), null, view == 'day'), time: Puff.quick, style: bold.copyWith(fontSize: 40, color: ink)),
+              const SizedBox(width: 12),
+              const Glyph(Glyph.upDown, size: 16, color: soft),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _summary({required bool current, required bool unknown, required bool empty, required num spend, required Map<int, List<Subscription>> days}) {
     final total = store.monthTotal(_month);
     final counting = current && !unknown && !empty;
@@ -682,17 +829,19 @@ class _MonthScreenState extends State<MonthScreen> with WidgetsBindingObserver {
     final budget = store.budget;
     final over = spend > budget;
     final state = over ? danger : spend >= budget * .9 ? warm : ink;
+    final hidden = store.figuresHidden;
     final facts = <Fact>[
-      if (counting) (value: homeMoney(paid), label: 'paid', color: ink),
-      if (soon > 0) (value: homeMoney(soon), label: 'next 7\u00a0days', color: warm),
+      if (counting && !hidden.contains('paid')) (value: homeMoney(paid), label: 'paid', color: ink),
+      if (soon > 0 && !hidden.contains('week')) (value: homeMoney(soon), label: 'next 7\u00a0days', color: warm),
       // The budget is for every list, so say so while one is on show.
-      if (budget > 0) (value: homeMoney((budget - spend).abs()), label: '${over ? 'over' : 'under'} budget${store.list == null ? '' : ', all lists'}', color: state),
+      if (budget > 0 && !hidden.contains('budget')) (value: homeMoney((budget - spend).abs()), label: '${over ? 'over' : 'under'} budget${store.list == null ? '' : ', all lists'}', color: state),
     ];
     // On its own, the week's figure goes on the next charge's card instead.
-    if (facts.isEmpty || (facts.length == 1 && soon > 0)) return const SizedBox.shrink();
+    final onNext = current && _rowless(counting: counting) && !store.homeHidden.contains('next');
+    if (facts.isEmpty || onNext) return const SizedBox.shrink();
     // This month shows how much is paid; another, how much of the budget it takes.
-    final fraction = counting ? paid / total : budget > 0 ? spend / budget : null;
-    return SummaryCard(facts: facts, fraction: fraction, weeks: counting ? _weeks(days) : null, color: counting || state == ink ? accent : state);
+    final fraction = counting ? paid / total : budget > 0 && !hidden.contains('budget') ? spend / budget : null;
+    return SummaryCard(key: ValueKey(store.list), facts: facts, fraction: fraction, weeks: counting ? _weeks(days) : null, color: counting || state == ink ? accent : state);
   }
 
   /// The month a week at a time: settled, due within seven days, later, or
@@ -707,12 +856,12 @@ class _MonthScreenState extends State<MonthScreen> with WidgetsBindingObserver {
         final date = DateTime(_month.year, _month.month, e.key);
         for (final s in e.value) {
           any = true;
-          if (date.isBefore(today) || s.isPaid(date)) continue;
-          if (!date.isAfter(soon)) return warm;
+          if (date.isBefore(today) || s.isPaid(date) || (date == today && s.stoppedOn(today))) continue;
+          if (!date.isAfter(soon)) return soonBar;
           waiting = true;
         }
       }
-      return !any ? raised : waiting ? const Color(0xFF4D566B) : accent;
+      return !any ? raised : waiting ? laterBar : accent;
     }
     return [for (var i = 0; i < 4; i++) week(i)];
   }
@@ -722,7 +871,7 @@ class _MonthScreenState extends State<MonthScreen> with WidgetsBindingObserver {
     width: double.infinity,
     margin: const EdgeInsets.only(top: 12),
     padding: const EdgeInsets.all(16),
-    decoration: BoxDecoration(color: card, borderRadius: BorderRadius.circular(10)),
+    decoration: BoxDecoration(color: card, borderRadius: corner(10)),
     child: Column(
       children: [
         ExcludeSemantics(
@@ -742,7 +891,7 @@ class _MonthScreenState extends State<MonthScreen> with WidgetsBindingObserver {
 
   Widget _calendar(BuildContext context) {
     final days = store.chargeDays(_month);
-    final blanks = _month.weekday - 1;
+    final blanks = leading(_month);
     final count = DateTime(_month.year, _month.month + 1, 0).day;
     var charge = 0;
     // Each card scales up after the one before it.
@@ -771,12 +920,13 @@ class _MonthScreenState extends State<MonthScreen> with WidgetsBindingObserver {
       physics: const NeverScrollableScrollPhysics(),
       children: [
         for (var i = 0; i < blanks; i++)
-          pop(i, DecoratedBox(decoration: BoxDecoration(color: blankCell, borderRadius: BorderRadius.circular(8)))),
+          pop(i, DecoratedBox(decoration: BoxDecoration(color: blankCell, borderRadius: corner(8)))),
         for (var d = 1; d <= count; d++)
           pop(blanks + d - 1, _Day(
             date: DateTime(_month.year, _month.month, d),
             today: store.today,
             subs: days[d] ?? const [],
+            list: store.list,
             order: days.containsKey(d) ? charge++ : 0,
             seen: _seen,
             onTap: () {
@@ -797,7 +947,7 @@ class _MonthScreenState extends State<MonthScreen> with WidgetsBindingObserver {
       children: [
         Row(
           children: [
-            for (final d in const ['M', 'T', 'W', 'T', 'F', 'S', 'S'])
+            for (final d in weekLetters)
               Expanded(child: Text(d, textAlign: TextAlign.center, style: dim.copyWith(fontWeight: FontWeight.w500))),
           ],
         ),
@@ -824,6 +974,7 @@ class _Day extends StatelessWidget {
     required this.date,
     required this.today,
     required this.subs,
+    required this.list,
     required this.order,
     required this.seen,
     required this.onTap,
@@ -834,6 +985,9 @@ class _Day extends StatelessWidget {
   final DateTime date;
   final DateTime today;
   final List<Subscription> subs;
+
+  /// Which list is shown.
+  final String? list;
 
   /// Place among the month's charge days, for the swing in.
   final int order;
@@ -847,13 +1001,17 @@ class _Day extends StatelessWidget {
     // Gone by, or marked: there is nothing more to do about it.
     final done = subs.isNotEmpty && (date.isBefore(today) || subs.every((s) => s.isPaid(date) || (date == today && s.stoppedOn(today))));
     final label = [
-      '${date.day} ${months[date.month - 1]}',
+      longDate(date),
       if (isToday) 'today',
       if (subs.isNotEmpty) subs.map((s) => s.name).join(' and '),
       if (done) 'paid',
     ].join(', ');
     return Press(
-      onTap: onTap,
+      onTap: () {
+        Buzz.pick();
+        if (subs.length == 1) takeFlight(subs.first.id, context);
+        onTap();
+      },
       label: label,
       radius: 8,
       child: ExcludeSemantics(
@@ -863,14 +1021,20 @@ class _Day extends StatelessWidget {
           children: [
             Ink(
               decoration: BoxDecoration(
-                color: subs.isEmpty ? cell : Colors.transparent,
-                borderRadius: BorderRadius.circular(8),
+                color: subs.isEmpty || calendarStyle == 'dots' ? cell : Colors.transparent,
+                borderRadius: corner(8),
                 border: isToday ? Border.all(color: ink, width: 2) : null,
               ),
             ),
             if (subs.isEmpty)
-              Center(child: Text('${date.day}', style: bold.copyWith(fontSize: 13, color: isToday ? ink : soft)))
-            else ...[
+              Padding(
+                padding: const EdgeInsets.all(3),
+                child: Center(child: FittedBox(fit: BoxFit.scaleDown, child: Text('${date.day}', maxLines: 1, style: bold.copyWith(fontSize: 13, color: isToday ? ink : soft)))),
+              )
+            else if (calendarStyle == 'dots') ...[
+              Opacity(opacity: done ? .4 : 1, child: _dotted(isToday)),
+              Positioned(left: -4, top: -4, child: DoneBadge(key: ValueKey((date, list)), done: done, color: const Color(0xFF86EFAC), ink: bg)),
+            ] else ...[
               Padding(
                 padding: const EdgeInsets.all(4),
                 child: Reveal(
@@ -879,22 +1043,15 @@ class _Day extends StatelessWidget {
                   index: order,
                   rise: 14,
                   scale: .6,
-                  turn: -.6,
-                  child: Opacity(opacity: done ? .4 : 1, child: Transform.rotate(angle: _turns[order % _turns.length], child: _sticker())),
+                  turn: _tilted ? -.6 : 0,
+                  child: Opacity(opacity: done ? .4 : 1, child: Transform.rotate(angle: _tilted ? _turns[order % _turns.length] : 0, child: _sticker(context))),
                 ),
               ),
-              if (done)
-                Positioned(
-                  left: -4,
-                  top: -4,
-                  child: Container(
-                    width: 16,
-                    height: 16,
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(color: const Color(0xFF86EFAC), borderRadius: BorderRadius.circular(5)),
-                    child: const Glyph(Glyph.check, size: 11, color: bg),
-                  ),
-                ),
+              Positioned(
+                left: -4,
+                top: -4,
+                child: DoneBadge(key: ValueKey((date, list)), done: done, color: const Color(0xFF86EFAC), ink: bg),
+              ),
               if (subs.length > 1)
                 Positioned(
                   right: -4,
@@ -903,11 +1060,11 @@ class _Day extends StatelessWidget {
                     height: 16,
                     padding: const EdgeInsets.symmetric(horizontal: 4),
                     alignment: Alignment.center,
-                    decoration: BoxDecoration(color: accent, borderRadius: BorderRadius.circular(6)),
+                    decoration: BoxDecoration(color: accent, borderRadius: corner(6)),
                     child: Text(
                       '${subs.length}',
                       textScaler: TextScaler.noScaling,
-                      style: const TextStyle(color: onAccent, fontSize: 11, fontWeight: FontWeight.w600),
+                      style: TextStyle(color: onAccent, fontSize: 11, fontWeight: FontWeight.w600),
                     ),
                   ),
                 ),
@@ -927,7 +1084,7 @@ class _Day extends StatelessWidget {
                     alignment: Alignment.center,
                     decoration: BoxDecoration(
                       color: Colors.white,
-                      borderRadius: BorderRadius.circular(6),
+                      borderRadius: corner(6),
                       boxShadow: const [BoxShadow(color: Color(0x8C000000), blurRadius: 6, offset: Offset(0, 2))],
                     ),
                     child: Text(
@@ -945,11 +1102,27 @@ class _Day extends StatelessWidget {
     );
   }
 
-  Widget _sticker() => LayoutBuilder(
+  bool get _tilted => calendarStyle == 'stickers';
+
+  /// The date, with a dot for each of the first three charges.
+  Widget _dotted(bool isToday) => Column(
+    mainAxisAlignment: MainAxisAlignment.center,
+    children: [
+      Text('${date.day}', textScaler: TextScaler.noScaling, style: bold.copyWith(fontSize: 13, color: isToday ? ink : pale)),
+      const SizedBox(height: 4),
+      Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        spacing: 3,
+        children: [for (var i = 0; i < subs.length && i < 3; i++) Container(width: 6, height: 6, decoration: BoxDecoration(color: accent, shape: BoxShape.circle))],
+      ),
+    ],
+  );
+
+  Widget _sticker(BuildContext day) => LayoutBuilder(
     builder: (_, box) {
       final side = box.maxWidth;
       Widget icon(Subscription s, double size) => ServiceIcon(s.icon, logo: s.logo, name: s.name, size: size);
-      if (subs.length == 1) return icon(subs.first, side);
+      if (subs.length == 1) return Flies(id: subs.first.id, place: day, child: icon(subs.first, side));
       // The first one whole, with the next peeking out from behind it.
       final size = side * .72;
       return Stack(
@@ -957,7 +1130,7 @@ class _Day extends StatelessWidget {
           Positioned(
             top: 0,
             right: 0,
-            child: Transform.rotate(angle: .2, child: icon(subs[1], size)),
+            child: Transform.rotate(angle: _tilted ? .2 : 0, child: icon(subs[1], size)),
           ),
           Positioned(
             left: 0,
@@ -965,7 +1138,7 @@ class _Day extends StatelessWidget {
             // A rim in the page's colour keeps the two apart.
             child: Container(
               padding: const EdgeInsets.all(1.5),
-              decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(size * .18 + 1.5)),
+              decoration: BoxDecoration(color: bg, borderRadius: corner(size * .18 + 1.5)),
               child: icon(subs.first, size - 1.5),
             ),
           ),
@@ -1039,7 +1212,7 @@ class _SearchState extends State<_Search> {
             Padding(padding: const EdgeInsets.only(bottom: 8), child: Text('${found.length} of ${store.items.length}', style: dim)),
           if (found.isEmpty) const Text('No subscriptions match', style: dim),
           for (final s in found)
-            SubRow(s, rates: widget.store.rates, note: rowNote(s, widget.store.today), soon: chargesSoon(s, widget.store.today), onTap: () => widget.onOpen(s)),
+            SubRow(s, rates: widget.store.rates, marks: widget.store.marks(s), note: rowNote(s, widget.store.today), soon: chargesSoon(s, widget.store.today), onTap: () => widget.onOpen(s)),
         ],
       ),
     );
