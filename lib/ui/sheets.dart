@@ -60,9 +60,7 @@ class DaySheet extends StatelessWidget {
               ),
             ),
             for (var i = 0; i < subs.length; i++)
-              Reveal(
-                index: i,
-                rise: 8,
+              PuffCascadeItem(
                 child: SubRow(
                   subs[i],
                   rates: store.rates,
@@ -534,11 +532,9 @@ class RemindersSheet extends StatelessWidget {
             if (plan.isEmpty)
               Text(on ? 'Nothing yet. Turn on a reminder in a subscription.' : 'Notifications are off', style: dim),
             for (var i = 0; i < plan.length; i++)
-              Reveal(
+              PuffCascadeItem(
                 // Two can share a moment: today's charge and next week's.
                 key: ValueKey((plan[i].sub.id, plan[i].at, plan[i].title)),
-                index: i,
-                rise: 8,
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(minHeight: 56),
                   child: Row(
@@ -725,9 +721,7 @@ class _InsightsState extends State<Insights> {
             ),
             const SizedBox(height: 12),
             for (var i = 0; i < sorted.length; i++)
-              Reveal(
-                index: i,
-                rise: 8,
+              PuffCascadeItem(
                 child: Semantics(
                   selected: sorted[i].key == picked.key,
                   child: Press(

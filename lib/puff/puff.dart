@@ -1,73 +1,57 @@
-/// Puff, our motion system: the values and the few parts Subie needs.
-/// Token names follow the Flutter port in Nimbus.
+/// Subie's side of Puff, our motion system: the package does the moving, and
+/// this keeps the settings, and the parts only Subie has.
 library;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart' show PredictiveBackEvent;
+import 'package:puff/puff.dart';
 
-import 'ease.dart';
-
-Duration _ms(int v) => Duration(milliseconds: v);
+export 'package:puff/puff.dart';
 
 abstract final class Puff {
   /// 'full', 'subtle' or 'none', as chosen in Settings.
   static var level = 'full';
   /// How round corners are, against how Subie came.
   static var roundness = 1.0;
-  /// Subtle is everything a further 1.8 times faster, and no ripple.
-  static double get _pace => level == 'subtle' ? 1.8 : 1;
-  static Duration _at(int v) => _ms((v / _pace).round());
 
-  static Duration get press => _at(93);
-  static Duration get release => _at(533);
-  static Duration get reveal => _at(500);
-  static Duration get revealAt => _at(33);
-  static double get revealStep => 23.3 / _pace;
-  static Duration get scrimIn => _at(133);
-  static Duration get dialogIn => _at(240);
-  static Duration get dialogOut => _at(160);
-  static Duration get toastIn => _at(533);
-  static Duration get toastOut => _at(300);
+  /// The same, as the package takes it.
+  static PuffMotionPrefs get prefs => PuffMotionPrefs(intensity: PuffMotionIntensity.parse(level));
+
+  /// A length as Puff gives them, in its own seconds.
+  static Duration time(double seconds) =>
+      PuffMotionData(prefs: PuffMotionPrefs(intensity: level == 'subtle' ? PuffMotionIntensity.subtle : PuffMotionIntensity.full)).gsap(seconds);
+
+  static Duration get reveal => time(puffRevealDuration);
 
   /// A part of a screen opening out.
-  static Duration get unfold => _at(267);
+  static Duration get unfold => time(PuffDisclosure.openSeconds);
+  static Duration get glide => time(PuffDurations.interactive.inMilliseconds / 1000);
 
-  /// A line of a menu or a dialog following its box.
-  static Duration get part => _at(200);
-  static Duration get glide => _at(187);
-  static Duration get number => _at(900);
+  /// A payment settling: the tick and the week's bar.
+  static Duration get quick => time(.675);
 
-  /// A payment settling: the total, the tick and the week's bar.
-  static Duration get quick => _at(450);
-  static Duration get month => _at(333);
+  /// A screen coming, and going.
+  static Duration get pageIn => time(_panel.enter!.duration);
+  static Duration get pageOut => time(_panel.exit!.duration);
 
-  /// A mouse wheel notch.
-  static Duration get wheel => _at(220);
-  static const scroll = Cubic(.215, .61, .355, 1);
+  /// The intro's pages turning.
+  static Duration get month => time(.5);
 
-  /// The month's cards: quicker than a reveal, one close behind the other.
-  static Duration get card => _at(260);
-  static double get cardStep => 11.0 / _pace;
+  /// The month's cards: Subie's own, quicker than a reveal, one close behind
+  /// the other. In Puff's seconds.
+  static const card = .39;
+  static const cardStep = .0165;
 
-  static const rise = 26.0;
-  static const scrollRise = 40.0;
-  static const dialogRise = 18.0;
+  static final expo = PuffEase.out;
+  static final soft = PuffEase.soft;
+  static const glideCurve = PuffCurves.outExpo;
 
-  static final expo = GsapEase('expo.out');
-  static final soft = GsapEase('power3.out');
-  static final pressDown = GsapEase('power2.out');
-  static final leave = GsapEase('power2.in');
-  static final recoil = GsapEase('elastic.out(1.15,0.32)');
-  static const glideCurve = Cubic(.16, 1, .3, 1);
+  static final _panel = PuffPresenceSpecs.modalPanel;
 
   /// The system's reduced motion setting: no visible movement.
   static bool off(BuildContext context) =>
       MediaQuery.disableAnimationsOf(context) || level == 'none';
-
-  /// The wider a thing is, the less it has to shrink.
-  static double pressScale(double width) =>
-      width > 260 ? .985 : (width > 90 ? .955 : .88);
 }
 
 /// Every rounded corner, so that Settings can sharpen or round them all.
@@ -152,10 +136,10 @@ class PuffPages extends PageTransitionsBuilder {
   const PuffPages();
 
   @override
-  Duration get transitionDuration => Puff.level == 'none' ? Duration.zero : Puff.dialogIn;
+  Duration get transitionDuration => Puff.level == 'none' ? Duration.zero : Puff.pageIn;
 
   @override
-  Duration get reverseTransitionDuration => Puff.level == 'none' ? Duration.zero : Puff.dialogOut;
+  Duration get reverseTransitionDuration => Puff.level == 'none' ? Duration.zero : Puff.pageOut;
 
   @override
   Widget buildTransitions<T>(PageRoute<T> route, BuildContext context, Animation<double> animation, Animation<double> secondaryAnimation, Widget child) =>
@@ -230,22 +214,19 @@ class _PageState extends State<_Page> with WidgetsBindingObserver {
       builder: (_, child) {
         final v = widget.animation.value;
         final leaving = widget.animation.status == AnimationStatus.reverse;
+        final enter = Puff._panel.enter!;
+        final exit = Puff._panel.exit!;
+        final gone = leaving ? exit.to.applyTo(PuffPose.identity) : enter.from;
         // Under a finger the screen goes where the finger does.
-        final t = widget.route.popGestureInProgress ? v : (leaving ? 1 - Puff.leave.transform(1 - v) : Puff.expo.transform(v));
-        return Opacity(
-          opacity: t.clamp(0, 1),
-          child: Transform.translate(
-            offset: Offset(0, (leaving ? 12 : Puff.dialogRise) * (1 - t)),
-            child: Transform.scale(scale: .96 + .04 * t, child: child),
-          ),
-        );
+        final t = widget.route.popGestureInProgress ? v : (leaving ? 1 - exit.ease.transform(1 - v) : enter.ease.transform(v));
+        return PuffPoseView(pose: PuffPose.lerp(gone, PuffPose.identity, t), child: child!);
       },
     );
   }
 }
 
 /// Goes down under a finger and springs back. Also the tap target.
-class Press extends StatefulWidget {
+class Press extends StatelessWidget {
   const Press({
     super.key,
     required this.onTap,
@@ -266,93 +247,48 @@ class Press extends StatefulWidget {
   /// whose Material would clip it.
   final List<BoxShadow>? shadow;
 
-  @override
-  State<Press> createState() => _PressState();
-}
-
-class _PressState extends State<Press> with SingleTickerProviderStateMixin {
-  late final _time = AnimationController(vsync: this, value: 1);
-  var _from = 1.0;
-  var _to = 1.0;
-  Curve _curve = Puff.pressDown;
-
-  double get _scale => _from + (_to - _from) * _curve.transform(_time.value);
-
-  void _go(double to, Duration time, Curve curve) {
-    _from = _scale;
-    _to = to;
-    _curve = curve;
-    _time
-      ..duration = time
-      ..forward(from: 0);
-  }
-
-  void _down() {
-    if (widget.onTap == null || Puff.off(context)) return;
-    _go(Puff.pressScale(context.size!.width), Puff.press, Puff.pressDown);
-  }
-
-  void _up() {
-    if (mounted && _to != 1) _go(1, Puff.release, Puff.recoil);
-  }
-
-  @override
-  void dispose() {
-    _time.dispose();
-    super.dispose();
-  }
-
-  Widget _shaded(Widget child) => widget.shadow == null
+  Widget _shaded(Widget child) => shadow == null
       ? child
       : DecoratedBox(
-          decoration: BoxDecoration(borderRadius: corner(widget.radius), boxShadow: widget.shadow),
+          decoration: BoxDecoration(borderRadius: corner(radius), boxShadow: shadow),
           child: child,
         );
 
   @override
   Widget build(BuildContext context) => Semantics(
     button: true,
-    label: widget.label,
-    child: AnimatedBuilder(
-      animation: _time,
-      builder: (_, child) =>
-          Transform.scale(scale: _scale, transformHitTests: false, child: child),
+    label: label,
+    child: PuffPressMotion(
+      enabled: onTap != null,
+      borderRadius: corner(radius),
       child: _shaded(Material(
         type: MaterialType.transparency,
         child: InkWell(
           // The app has its own haptics, one for each act.
           enableFeedback: false,
-          borderRadius: corner(widget.radius),
-          onTap: widget.onTap,
-          onLongPress: widget.onLongPress == null
-              ? null
-              : () {
-                  _up();
-                  widget.onLongPress!();
-                },
-          onTapDown: (_) => _down(),
-          onTapUp: (_) => _up(),
-          onTapCancel: _up,
-          child: widget.child,
+          borderRadius: corner(radius),
+          onTap: onTap,
+          onLongPress: onLongPress,
+          child: child,
         ),
       )),
     ),
   );
 }
 
-/// Arrives once when first built: rises, grows and fades in.
-/// [index] sets its place in the queue.
+/// Arrives once when first built, as Puff's items do: rises, grows and comes
+/// into focus. [index] sets its place in the queue.
 class Reveal extends StatefulWidget {
-  Reveal({
+  const Reveal({
     super.key,
     required this.child,
     this.index = 0,
-    this.rise = Puff.rise,
-    this.scale = .96,
-    this.turn = 0,
+    this.tile = false,
+    this.scrolled = false,
+    this.rise,
+    this.scale,
     this.time,
     this.step,
-    this.last = 22,
     this.id,
     this.seen,
   });
@@ -365,78 +301,59 @@ class Reveal extends StatefulWidget {
   final Widget child;
   final int index;
 
-  /// How long the arrival takes, the gap between neighbours in the queue (ms),
-  /// and the last place that still waits longer than the one before.
-  final Duration? time;
-  final double? step;
-  final int last;
-  final double rise;
-  final double scale;
+  /// A small square thing: it turns and springs up.
+  final bool tile;
 
-  /// Radians it swings through on the way in.
-  final double turn;
+  /// Come upon by scrolling, and not there as the screen opened.
+  final bool scrolled;
+
+  /// Where it sets off from, and how long it takes, when not as Puff has it.
+  /// The times are in Puff's seconds.
+  final double? rise;
+  final double? scale;
+  final double? time;
+  final double? step;
 
   @override
   State<Reveal> createState() => _RevealState();
 }
 
-class _RevealState extends State<Reveal> with SingleTickerProviderStateMixin {
-  late final int _wait =
-      Puff.revealAt.inMilliseconds +
-      (widget.index.clamp(0, widget.last) * (widget.step ?? Puff.revealStep)).round();
-  late final _length = widget.time ?? Puff.reveal;
-  late final _time = AnimationController(
-    vsync: this,
-    duration: _length + Duration(milliseconds: _wait),
-  );
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final again =
-        _time.isDismissed &&
-        widget.seen != null &&
-        !widget.seen!.add(widget.id!);
-    if (Puff.off(context) || again) {
-      _time.value = 1;
-    } else if (_time.isDismissed) {
-      _time.forward();
-    }
-  }
-
-  @override
-  void dispose() {
-    _time.dispose();
-    super.dispose();
-  }
+class _RevealState extends State<Reveal> {
+  late final bool _again = widget.seen != null && !widget.seen!.add(widget.id!);
 
   @override
   Widget build(BuildContext context) {
-    final start = _wait / (_length.inMilliseconds + _wait);
-    return AnimatedBuilder(
-      animation: _time,
-      builder: (_, child) {
-        final t = Puff.expo.transform(
-          ((_time.value - start) / (1 - start)).clamp(0, 1),
-        );
-        return Opacity(
-          opacity: t.clamp(0, 1),
-          child: Transform.translate(
-            offset: Offset(0, widget.rise * (1 - t)),
-            child: Transform.rotate(
-              angle: widget.turn * (1 - t),
-              child: Transform.scale(
-                scale: widget.scale + (1 - widget.scale) * t,
-                child: child,
-              ),
-            ),
-          ),
-        );
-      },
-      child: widget.child,
+    final Reveal(:index, :step, :rise, :scale, :child) = widget;
+    final spec = puffRevealSpec(
+      kind: widget.tile ? PuffRevealKind.tile : PuffRevealKind.standard,
+      fromScroll: widget.scrolled,
+      // Something given its own way in only grows or rises.
+      blur: rise == null && scale == null && index < puffRevealBlurLimit,
+    );
+    return PuffFrom(
+      play: !_again,
+      from: _again ? PuffPose.identity : spec.from.copyWith(y: rise, scale: scale),
+      duration: widget.time ?? spec.duration,
+      delay: step != null
+          ? puffRevealViewDelay + index * step
+          : widget.scrolled
+          ? puffScrollRevealDelay(index)
+          : puffRevealDelay(index, base: puffRevealViewDelay),
+      ease: spec.ease,
+      child: child,
     );
   }
 }
+
+/// [child] coming with the route round it and going as that is closed.
+Widget puffRoute(Animation<double> time, PuffPresenceSpec spec, {AlignmentGeometry origin = Alignment.center, required Widget child}) => AnimatedBuilder(
+  animation: time,
+  builder: (_, child) => PuffPresence(visible: time.isForwardOrCompleted, spec: spec, origin: origin, child: child!),
+  child: child,
+);
+
+/// The box of a dialog or a drawer, and the parts that follow it in.
+final _box = PuffPresenceSpec(layer: PuffPresenceSpecs.modalPanel, cascade: PuffPresenceSpecs.modalParts);
 
 /// A drawer from the bottom: the backdrop fades, the box eases up, and both
 /// leave faster than they came.
@@ -448,8 +365,8 @@ Future<T?> showPuffSheet<T>(BuildContext context, WidgetBuilder builder) {
     barrierDismissible: true,
     barrierLabel: 'Close',
     barrierColor: const Color(0x8C000000),
-    transitionDuration: off ? Duration.zero : Puff.dialogIn,
-    reverseTransitionDuration: off ? Duration.zero : Puff.dialogIn,
+    transitionDuration: off ? Duration.zero : Puff.pageIn,
+    reverseTransitionDuration: off ? Duration.zero : Puff.pageOut,
     pageBuilder: (context, _, _) => Semantics(
       scopesRoute: true,
       explicitChildNodes: true,
@@ -465,31 +382,13 @@ Future<T?> showPuffSheet<T>(BuildContext context, WidgetBuilder builder) {
         ),
       )),
     ),
-    transitionsBuilder: (context, time, _, child) {
-      final leaving = time.status == AnimationStatus.reverse;
-      final t = leaving
-          ? 1 - Puff.leave.transform(1 - time.value)
-          : Puff.expo.transform(time.value);
-      return Opacity(
-        opacity: t.clamp(0, 1),
-        child: Transform.translate(
-          offset: Offset(0, (leaving ? 12 : Puff.dialogRise) * (1 - t)),
-          child: Transform.scale(
-            scale: .96 + .04 * t,
-            alignment: Alignment.bottomCenter,
-            child: child,
-          ),
-        ),
-      );
-    },
+    transitionsBuilder: (context, time, _, child) => puffRoute(time, _box, origin: Alignment.bottomCenter, child: child),
   ));
 }
 
 /// Text whose digits roll to their new value.
 class RollingNumber extends StatelessWidget {
-  const RollingNumber(this.text, {super.key, required this.style, this.time});
-
-  final Duration? time;
+  const RollingNumber(this.text, {super.key, required this.style});
 
   final String text;
   final TextStyle style;
@@ -505,7 +404,7 @@ class RollingNumber extends StatelessWidget {
         children: [
           for (var i = 0; i < chars.length; i++)
             // Counted from the right, so units stay units as it grows.
-            _Digit(chars[i], style, time, key: ValueKey(chars.length - i)),
+            _Digit(chars[i], style, key: ValueKey(chars.length - i)),
         ],
       ),
     );
@@ -513,9 +412,7 @@ class RollingNumber extends StatelessWidget {
 }
 
 class _Digit extends StatelessWidget {
-  const _Digit(this.char, this.style, this.time, {super.key});
-
-  final Duration? time;
+  const _Digit(this.char, this.style, {super.key});
 
   final String char;
   final TextStyle style;
@@ -529,8 +426,8 @@ class _Digit extends StatelessWidget {
     final line = style.copyWith(height: 1.2, fontFeatures: const [FontFeature.tabularFigures()]);
     return TweenAnimationBuilder<double>(
       tween: Tween(end: digit.toDouble()),
-      duration: Puff.off(context) ? Duration.zero : time ?? Puff.number,
-      curve: Puff.expo,
+      duration: Puff.off(context) ? Duration.zero : PuffNumberFlowTiming.transform,
+      curve: PuffNumberFlowTiming.transformEase,
       builder: (_, v, _) {
         final low = v.floor();
         return ClipRect(
@@ -569,18 +466,8 @@ Future<T?> showPuffDialog<T>(BuildContext context, WidgetBuilder builder) {
     barrierDismissible: true,
     barrierLabel: 'Close',
     barrierColor: const Color(0xB3000000),
-    transitionDuration: off ? Duration.zero : Puff.dialogIn,
+    transitionDuration: off ? Duration.zero : Puff.pageIn,
     pageBuilder: (context, _, _) => SafeArea(child: builder(context)),
-    transitionBuilder: (context, time, _, child) {
-      final leaving = time.status == AnimationStatus.reverse;
-      final t = leaving ? 1 - Puff.leave.transform(1 - time.value) : Puff.expo.transform(time.value);
-      return Opacity(
-        opacity: t.clamp(0, 1),
-        child: Transform.translate(
-          offset: Offset(0, (leaving ? 12 : Puff.dialogRise) * (1 - t)),
-          child: Transform.scale(scale: .96 + .04 * t, child: child),
-        ),
-      );
-    },
+    transitionBuilder: (context, time, _, child) => puffRoute(time, _box, child: child),
   );
 }

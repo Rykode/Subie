@@ -49,3 +49,6 @@ app.*.map.json
 
 # local working notes
 docs/superpowers/
+
+# A local checkout used in place of a published package
+pubspec_overrides.yaml

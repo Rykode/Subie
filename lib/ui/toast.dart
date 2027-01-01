@@ -6,7 +6,6 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import '../puff/ease.dart';
 import '../puff/puff.dart';
 import 'feel.dart';
 import 'parts.dart';
@@ -97,13 +96,10 @@ class _Toast extends StatefulWidget {
   State<_Toast> createState() => _ToastState();
 }
 
-class _ToastState extends State<_Toast> with SingleTickerProviderStateMixin {
-  static final _toss = GsapEase('back.out(1.5)');
-  static final _dive = GsapEase('power3.in');
-
-  late final _time = AnimationController(vsync: this, duration: Puff.toastIn, reverseDuration: Puff.toastOut);
+class _ToastState extends State<_Toast> {
   Timer? _life;
   Timer? _tick;
+  Timer? _landing;
 
   /// How much of the time to undo is left, from one to nothing.
   var _remains = 1.0;
@@ -113,9 +109,9 @@ class _ToastState extends State<_Toast> with SingleTickerProviderStateMixin {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (!_time.isDismissed) return;
+    if (_landing != null) return;
+    _landing = Timer(Puff.off(context) ? Duration.zero : Puff.time(.6), () {});
     _count();
-    Puff.off(context) ? _time.value = 1 : _time.forward();
   }
 
   /// The time only runs while it can be seen.
@@ -140,20 +136,22 @@ class _ToastState extends State<_Toast> with SingleTickerProviderStateMixin {
     if (old.covered != widget.covered) _count();
   }
 
-  Future<void> _leave() async {
+  void _leave() {
     if (_going || !mounted) return;
-    _going = true;
+    setState(() => _going = true);
     _life?.cancel();
     _tick?.cancel();
-    if (!Puff.off(context)) await _time.reverse().orCancel.catchError((_) {});
+  }
+
+  void _gone() {
     _notes.value = [for (final n in _notes.value) if (n.key != widget.note.key) n];
   }
 
   @override
   void dispose() {
+    _landing?.cancel();
     _life?.cancel();
     _tick?.cancel();
-    _time.dispose();
     super.dispose();
   }
 
@@ -192,73 +190,59 @@ class _ToastState extends State<_Toast> with SingleTickerProviderStateMixin {
   );
 
   @override
-  Widget build(BuildContext context) => AnimatedBuilder(
-    animation: _time,
-    builder: (_, child) {
-      final out = _time.status == AnimationStatus.reverse;
-      final t = out ? 1 - _dive.transform(1 - _time.value) : _toss.transform(_time.value);
-      final from = out ? .9 : .8;
-      return Align(
-        alignment: Alignment.topCenter,
-        heightFactor: out ? t.clamp(0, 1) : 1,
-        child: Opacity(
-          opacity: t.clamp(0, 1),
-          child: Transform.translate(
-            offset: Offset((out ? 80 : 110) * (1 - t), 0),
-            child: Transform.rotate(
-              angle: out ? 0 : .14 * (1 - t),
-              child: Transform.scale(scale: from + (1 - from) * t, child: child),
-            ),
-          ),
-        ),
-      );
-    },
-    child: Padding(
-      padding: const EdgeInsets.only(top: 8),
-      child: Semantics(
-        // Its own node, or a screen reader takes the whole screen for it.
-        container: true,
-        liveRegion: true,
-        child: Material(
-          color: raised,
-          elevation: 8,
-          borderRadius: corner(8),
-          clipBehavior: Clip.antiAlias,
-          child: Stack(children: [
-            Positioned(
-              left: 16,
-              right: 16,
-              bottom: 3,
-              height: 3,
-              child: ExcludeSemantics(child: FractionallySizedBox(alignment: Alignment.centerLeft, widthFactor: _remains, child: ColoredBox(color: accent))),
-            ),
-            Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 8, 10),
-            child: Row(
-              children: [
-                if (widget.note.text.endsWith('marked paid')) ...[
-                  const ExcludeSemantics(child: DrawnTick(size: 18, color: Color(0xFF86EFAC))),
-                  const SizedBox(width: 10),
+  Widget build(BuildContext context) => PuffPresence(
+    visible: !_going,
+    kind: PuffPresenceKind.toast,
+    onExited: _gone,
+    child: PuffPresenceBuilder(
+      // Its room closes as it goes, so the others slide together.
+      builder: (_, clock, child) => Align(alignment: Alignment.topCenter, heightFactor: 1 - puffToastCollapse(clock), child: child),
+      child: Padding(
+        padding: const EdgeInsets.only(top: 8),
+        child: Semantics(
+          // Its own node, or a screen reader takes the whole screen for it.
+          container: true,
+          liveRegion: true,
+          child: Material(
+            color: raised,
+            elevation: 8,
+            borderRadius: corner(8),
+            clipBehavior: Clip.antiAlias,
+            child: Stack(children: [
+              Positioned(
+                left: 16,
+                right: 16,
+                bottom: 3,
+                height: 3,
+                child: ExcludeSemantics(child: FractionallySizedBox(alignment: Alignment.centerLeft, widthFactor: _remains, child: ColoredBox(color: accent))),
+              ),
+              Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 8, 10),
+              child: Row(
+                children: [
+                  if (widget.note.text.endsWith('marked paid')) ...[
+                    const ExcludeSemantics(child: DrawnTick(size: 18, color: Color(0xFF86EFAC))),
+                    const SizedBox(width: 10),
+                  ],
+                  Expanded(child: _said()),
+                  const SizedBox(width: 8),
+                  Pill(
+                    label: 'Undo',
+                    color: const Color(0x1FFFFFFF),
+                    onTap: () {
+                      // Not the second tap of whatever brought it up.
+                      if (_undone || (!_going && _landing!.isActive)) return;
+                      _undone = true;
+                      widget.note.onUndo();
+                      _leave();
+                    },
+                    child: Text('Undo', style: bold.copyWith(fontSize: 14, color: Color.lerp(accent, Colors.white, .45)!)),
+                  ),
                 ],
-                Expanded(child: _said()),
-                const SizedBox(width: 8),
-                Pill(
-                  label: 'Undo',
-                  color: const Color(0x1FFFFFFF),
-                  onTap: () {
-                    // Not the second tap of whatever brought it up; still
-                    // good while it is on its way out.
-                    if (_undone || (!_going && _time.isAnimating && _time.value < .75)) return;
-                    _undone = true;
-                    widget.note.onUndo();
-                    _leave();
-                  },
-                  child: Text('Undo', style: bold.copyWith(fontSize: 14, color: Color.lerp(accent, Colors.white, .45)!)),
-                ),
-              ],
+              ),
             ),
+            ]),
           ),
-          ]),
         ),
       ),
     ),

@@ -103,7 +103,8 @@ ThemeData get theme => ThemeData(
     surface: bg,
     onSurface: ink,
   ),
-  splashFactory: Puff.level == 'full' ? InkRipple.splashFactory : NoSplash.splashFactory,
+  // The ripple is Puff's own.
+  splashFactory: NoSplash.splashFactory,
   pageTransitionsTheme: const PageTransitionsTheme(builders: {TargetPlatform.android: PuffPages()}),
   textSelectionTheme: TextSelectionThemeData(cursorColor: accent, selectionColor: accent.withAlpha(0x55), selectionHandleColor: accent),
 );

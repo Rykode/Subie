@@ -88,10 +88,8 @@ class CancelledSheet extends StatelessWidget {
             const SizedBox(height: 16),
             if (gone.isEmpty) const Text('Nothing cancelled', style: dim),
             for (var i = 0; i < gone.length; i++)
-              Reveal(
+              PuffCascadeItem(
                 key: ValueKey(gone[i].id),
-                index: i,
-                rise: 8,
                 child: _row(context, gone[i]),
               ),
           ],
