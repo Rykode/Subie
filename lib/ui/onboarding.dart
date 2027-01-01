@@ -74,7 +74,7 @@ class _OnboardingState extends State<Onboarding> {
 
   /// The icons swing in, one after another.
   Widget _art(int page) {
-    Widget tile(int i, Widget child) => Reveal(index: i * 3, turn: -.6, scale: .5, child: Transform.rotate(angle: i.isEven ? -.14 : .12, child: child));
+    Widget tile(int i, Widget child) => Reveal(index: i * 3, tile: true, child: Transform.rotate(angle: i.isEven ? -.14 : .12, child: child));
     if (page == 2) {
       return tile(
         0,

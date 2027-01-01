@@ -73,16 +73,14 @@ class PuffDialog extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     dialogPart(
-                      0,
                       head ?? Padding(padding: const EdgeInsets.fromLTRB(4, 4, 4, 0), child: Text(title, style: bold.copyWith(fontSize: 20, color: ink))),
                     ),
                     if (content != null) ...[
                       const SizedBox(height: 12),
-                      dialogPart(1, DefaultTextStyle.merge(style: dim.copyWith(fontSize: 14, height: 1.4), child: content!)),
+                      dialogPart(DefaultTextStyle.merge(style: dim.copyWith(fontSize: 14, height: 1.4), child: content!)),
                     ],
                     const SizedBox(height: 16),
                     dialogPart(
-                      2,
                       row
                           ? Row(children: [Expanded(child: _button(actions.first)), const SizedBox(width: 8), Expanded(child: _button(actions.last))])
                           : Column(
@@ -257,9 +255,9 @@ class _Menu<T> extends PopupRoute<T> {
   @override
   String get barrierLabel => 'Close';
   @override
-  Duration get transitionDuration => off ? Duration.zero : Puff.dialogIn;
+  Duration get transitionDuration => off ? Duration.zero : Puff.time(PuffPresenceSpecs.popover.layer.enterEnd);
   @override
-  Duration get reverseTransitionDuration => off ? Duration.zero : Puff.dialogOut;
+  Duration get reverseTransitionDuration => off ? Duration.zero : Puff.time(PuffPresenceSpecs.popover.exitLength);
 
   @override
   Widget buildPage(BuildContext context, Animation<double> time, Animation<double> other) {
@@ -272,21 +270,10 @@ class _Menu<T> extends PopupRoute<T> {
     final rows = options.entries.toList();
     return CustomSingleChildLayout(
       delegate: _Under(at, up),
-      child: AnimatedBuilder(
-        animation: time,
-        builder: (_, child) {
-          final leaving = time.status == AnimationStatus.reverse;
-          final t = leaving ? 1 - Puff.leave.transform(1 - time.value) : Puff.expo.transform(time.value);
-          final left = at.center.dx < MediaQuery.sizeOf(context).width / 2;
-          return Opacity(
-            opacity: t.clamp(0, 1),
-            child: Transform.scale(
-              scale: .9 + .1 * t,
-              alignment: Alignment(left ? -1 : 1, up ? 1 : -1),
-              child: child,
-            ),
-          );
-        },
+      child: puffRoute(
+        time,
+        up ? PuffPresenceSpecs.popoverUp : PuffPresenceSpecs.popover,
+        origin: Alignment(at.center.dx < MediaQuery.sizeOf(context).width / 2 ? -1 : 1, up ? 1 : -1),
         child: Semantics(
           scopesRoute: true,
           namesRoute: true,
@@ -305,14 +292,9 @@ class _Menu<T> extends PopupRoute<T> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    for (final (i, o) in rows.indexed)
-                      Reveal(
-                        index: i,
-                        last: 12,
-                        time: Puff.part,
-                        step: 13,
-                        rise: 8,
-                        scale: 1,
+                    for (final o in rows)
+                      PuffCascadeItem(
+                        role: PuffCascadeRole.menuItem,
                         child: _InView(
                           when: o.key == current,
                           child: Semantics(

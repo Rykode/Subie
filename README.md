@@ -93,7 +93,7 @@ The debug APK is signed with a throwaway key, so it cannot install over the rele
 |---|---|
 | `lib/data` | Subscriptions, storage, reminders, rates, logos, backup |
 | `lib/ui` | Screens, drawers and controls |
-| `lib/puff` | Motion: easing, press, reveal and scrolling |
+| `lib/puff` | Motion: the settings and parts only Subie has, over the [Puff](https://github.com/Rykode/puff) package |
 | `android` | Manifest, resources and the Kotlin for backup, lock and shortcuts |
 | `test` | Unit and widget tests |
 

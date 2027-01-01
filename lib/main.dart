@@ -9,7 +9,6 @@ import 'data/rates.dart';
 import 'data/reminders.dart';
 import 'data/store.dart';
 import 'puff/puff.dart';
-import 'puff/smooth_scroll.dart';
 import 'ui/lock.dart';
 import 'ui/month_screen.dart';
 import 'ui/onboarding.dart';
@@ -148,12 +147,12 @@ class _SubieAppState extends State<SubieApp> {
       final still = media.disableAnimations || Puff.level == 'none';
       return MediaQuery(
         data: media.copyWith(disableAnimations: still),
-        child: HeroMode(enabled: !still, child: ToastHost(child: TapGuard(child: child!))),
+        child: PuffMotion(prefs: Puff.prefs, child: HeroMode(enabled: !still, child: ToastHost(child: TapGuard(child: child!)))),
       );
     },
     navigatorObservers: [toastWatch],
     // The wheel glides, and there are no scrollbars (desktop adds them by itself).
-    scrollBehavior: const PuffScrollBehavior().copyWith(scrollbars: false),
+    scrollBehavior: const PuffScrollBehavior(parent: MaterialScrollBehavior()).copyWith(scrollbars: false),
     home: store.needsIntro
         ? Builder(
             builder: (intro) => Onboarding(

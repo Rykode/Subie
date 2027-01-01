@@ -370,7 +370,7 @@ class SheetTitle extends StatelessWidget {
 }
 
 /// One part of a dialog, following the box in.
-Widget dialogPart(int i, Widget child) => Reveal(index: i, time: Puff.part, step: 13, rise: 8, scale: 1, child: child);
+Widget dialogPart(Widget child) => PuffCascadeItem(child: child);
 
 /// The grip at the top of a drawer.
 class Grip extends StatelessWidget {

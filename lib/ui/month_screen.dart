@@ -524,7 +524,7 @@ class _MonthScreenState extends State<MonthScreen> with WidgetsBindingObserver {
           id: (store.sort, all[i].id),
           seen: _seen,
           index: _settled ? 0 : i,
-          rise: _settled ? Puff.scrollRise : Puff.rise,
+          scrolled: _settled,
           child: picking
               ? SubRow(all[i], rates: store.rates, marks: store.marks(all[i]), note: rowNote(all[i], store.today), picked: _picked.contains(all[i].id), soon: chargesSoon(all[i], store.today), onTap: () => _pick(all[i].id))
               : _swiped(all[i], SubRow(all[i], rates: store.rates, marks: store.marks(all[i]), note: rowNote(all[i], store.today), soon: chargesSoon(all[i], store.today), onTap: () => _open(all[i]), onLongPress: () => _pick(all[i].id))),
@@ -811,7 +811,7 @@ class _MonthScreenState extends State<MonthScreen> with WidgetsBindingObserver {
           child: Row(
             children: [
               // A day's share is small: without its decimals it could read as nothing.
-              RollingNumber(money(inUnits(amount), null, view == 'day'), time: Puff.quick, style: bold.copyWith(fontSize: 40, color: ink)),
+              RollingNumber(money(inUnits(amount), null, view == 'day'), style: bold.copyWith(fontSize: 40, color: ink)),
               const SizedBox(width: 12),
               const Glyph(Glyph.upDown, size: 16, color: soft),
             ],
@@ -899,7 +899,6 @@ class _MonthScreenState extends State<MonthScreen> with WidgetsBindingObserver {
       id: (_month, i),
       seen: _seen,
       index: i,
-      last: 41,
       step: Puff.cardStep,
       time: Puff.card,
       rise: 0,
@@ -1041,9 +1040,10 @@ class _Day extends StatelessWidget {
                   id: date,
                   seen: seen,
                   index: order,
-                  rise: 14,
-                  scale: .6,
-                  turn: _tilted ? -.6 : 0,
+                  // Only a sticker swings into its tilt.
+                  tile: _tilted,
+                  rise: _tilted ? null : 14,
+                  scale: _tilted ? null : .6,
                   child: Opacity(opacity: done ? .4 : 1, child: Transform.rotate(angle: _tilted ? _turns[order % _turns.length] : 0, child: _sticker(context))),
                 ),
               ),
